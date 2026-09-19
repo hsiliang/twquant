@@ -1,0 +1,28 @@
+# ── 絕不進版控：憑證 ─────────────────────────────
+.env
+.env.*
+!.env.example
+
+# ── 絕不進版控：資料湖（Stage 2 後會到數百 MB）──
+# 開頭的斜線是必要的：沒有它，data/ 會匹配任何層級名為 data 的目錄，
+# 連 src/twquant/data/（整個資料層程式碼）都會被排除掉。
+/data/
+*.parquet
+*.duckdb
+*.duckdb.wal
+
+# ── 環境與快取 ───────────────────────────────────
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# ── 作業系統 ─────────────────────────────────────
+.DS_Store
+.ipynb_checkpoints/
+
+# 註：.vscode/settings.json 刻意納入版控 —— 它設定了直譯器路徑與
+# src 的 import 解析，換機器 clone 下來就能直接用。

@@ -1,0 +1,90 @@
+# FinMind 抓取策略 —— 本檔所有數字皆由 scripts/verify_finmind.py 與 verify2.py 實測得出。
+#
+# 【實測結論】
+# 1. 免費層(register)「查某日全市場」被擋（需 Backer NT$459/月起）。
+# 2. 但逐股查詢可一次帶回整段區間：2330 查 2011→2026 回傳 3,846 列，無筆數上限。
+#    逐日需 3,700 次/資料集，逐股只需「股票數」次 → 逐股反而更省，不需付費。
+# 3. TaiwanStockDelisting 涵蓋 1995–2026 共 725 檔，深度足夠當宇宙種子。
+#
+# 【兩階段回補】
+#   Stage 1 只抓股價（便宜），據此篩出「歷史上曾達到流動性門檻」的股票；
+#   Stage 2 只對這批股票抓其餘 8 個資料集。
+#   全量硬抓 ≈ 30,000 次(55hr)；兩階段 ≈ 13,000 次(24hr)。
+
+api:
+  base_url: "https://api.finmindtrade.com/api/v4/data"
+  requests_per_hour: 550        # 對 600 上限留 8% 安全邊際
+  timeout_seconds: 60
+  max_retries: 5
+  backoff_base_seconds: 4
+
+datasets_once:
+  stock_info:
+    dataset: "TaiwanStockInfo"          # 4,323 列，其中 type=twse 2,399 檔
+  delisting:
+    dataset: "TaiwanStockDelisting"     # 725 列，1995-09-23 ~ 2026-09-03
+
+# Stage 1：只抓股價，用來篩出真正需要深入抓取的標的
+datasets_stage1:
+  price:
+    dataset: "TaiwanStockPrice"
+    available_from: "2011-01-03"
+
+# Stage 2：僅對通過 Stage 1 流動性初篩的股票抓取
+datasets_stage2:
+  inst_investors:
+    dataset: "TaiwanStockInstitutionalInvestorsBuySell"
+    available_from: "2012-05-02"        # ⚠ 實測起點，非 2011
+    note: "長格式，每日每法人一列（2330 全區間 15,573 列）"
+  margin:
+    dataset: "TaiwanStockMarginPurchaseShortSale"
+    available_from: "2011-01-03"
+  shareholding:
+    dataset: "TaiwanStockShareholding"
+    available_from: "2011-01-03"
+    note: "含 NumberOfSharesIssued（發行股數）→ 市值；及外資持股比例"
+  per:
+    dataset: "TaiwanStockPER"
+    available_from: "2011-01-03"
+    note: "PER / PBR / dividend_yield，價值軌核心因子"
+  month_revenue:
+    dataset: "TaiwanStockMonthRevenue"
+    available_from: "2011-01-01"
+    announce_lag_days: 10               # 次月 10 日前公告
+  income_statement:
+    dataset: "TaiwanStockFinancialStatements"
+    available_from: "2011-03-31"
+    announce_lag_days: 45
+    annual_announce_lag_days: 90
+  balance_sheet:
+    dataset: "TaiwanStockBalanceSheet"
+    available_from: "2012-12-31"        # ⚠ 實測起點，比損益表晚近兩年
+    announce_lag_days: 45
+    annual_announce_lag_days: 90
+  cash_flow:
+    dataset: "TaiwanStockCashFlowsStatement"
+    available_from: "2012-03-31"        # ⚠ 實測起點
+    announce_lag_days: 45
+    annual_announce_lag_days: 90
+  dividend:
+    dataset: "TaiwanStockDividend"
+    available_from: "2011-07-05"
+    announce_lag_days: 0
+
+# 免費層擋住、需另尋來源者
+blocked_on_free_tier:
+  holding_shares_per:
+    dataset: "TaiwanStockHoldingSharesPer"
+    reason: "HTTP 400 — 需付費層"
+    alternative: "TDCC 集保戶股權分散表 open data（免費）: https://opendata.tdcc.com.tw"
+    impact: "失去『千張大戶持股比例』這一組籌碼面特徵；Phase 3 再評估是否補"
+  disposition:
+    dataset: "TaiwanStockDispositionSecuritiesPeriod"
+    reason: "HTTP 400 — 需付費層"
+    alternative: "TWSE OpenAPI /v1/announcement/punish（僅當日，無歷史）"
+    impact: "回測期間無法套用處置股過濾；實盤可用。低風險策略以大型股為主，處置股本就極少進入宇宙，影響有限"
+
+# Stage 1 初篩門檻（比 universe.yaml 的正式門檻寬鬆，只為減少 Stage 2 的抓取量）
+stage1_prescreen:
+  min_ever_turnover: 20_000_000    # 歷史上「曾經」單日成交額達 2,000 萬即納入
+  min_trading_days: 120            # 至少有半年資料

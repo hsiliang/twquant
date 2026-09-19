@@ -1,0 +1,16 @@
+{
+  // 本專案以 python-dotenv 在程式內讀取 .env（src/twquant/settings.py），
+  // 不依賴 VS Code 的終端機環境變數注入。開啟只是為了消除提示並方便手動除錯。
+  "python.terminal.useEnvFile": true,
+  "python.envFile": "${workspaceFolder}/.env",
+
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+  "python.analysis.extraPaths": ["${workspaceFolder}/src"],
+  "python.testing.pytestEnabled": true,
+  "python.testing.pytestArgs": ["tests"],
+
+  "files.exclude": {
+    "**/__pycache__": true,
+    "**/*.pyc": true
+  }
+}

@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: 測試與守衛
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ── 守衛：這一段擋的是「已經發生過」的兩類事故 ──────────────
+      # 1) .env（含 FinMind token）或資料湖被誤加進版控
+      # 2) .gitignore 寫成 data/ 而非 /data/，導致 src/twquant/data/
+      #    整個資料層被靜默排除 —— git status 不會抱怨，要等換機器
+      #    clone 才會發現。所以這裡逐一點名核心模組必須存在。
+      - name: 機敏檔案與必要模組守衛
+        run: |
+          fail=0
+          if git ls-files | grep -qx '\.env'; then
+            echo "::error::.env 被納入版控（內含 FinMind token）"; fail=1
+          fi
+          if git ls-files | grep -q '^data/'; then
+            echo "::error::資料湖 data/ 被納入版控"; fail=1
+          fi
+          if git ls-files | grep -qE '\.(parquet|duckdb)$'; then
+            echo "::error::資料檔被納入版控"; fail=1
+          fi
+          for f in src/twquant/settings.py \
+                   src/twquant/data/finmind.py \
+                   src/twquant/data/lake.py \
+                   src/twquant/data/checkpoint.py \
+                   src/twquant/data/ingest.py \
+                   src/twquant/data/pit_universe.py \
+                   src/twquant/data/quality.py; do
+            git ls-files --error-unmatch "$f" >/dev/null 2>&1 \
+              || { echo "::error::$f 不在版控中 —— 檢查 .gitignore 是否誤殺"; fail=1; }
+          done
+          [ "$fail" = "0" ] && echo "守衛通過"
+          exit $fail
+
+      - name: 安裝 uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: 安裝依賴（Python 版本由 .python-version 決定）
+        run: uv sync --all-extras --frozen
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: 端到端測試（合成資料，不需網路與 API token）
+        run: uv run python tests/test_pipeline_synthetic.py
+
+      - name: 設定檔完整性
+        run: |
+          uv run python -c "
+          from twquant.settings import universe_config, datasets_config, today_tw
+          u, d = universe_config(), datasets_config()
+          assert u['backfill']['start_date'] < u['backfill']['backtest_start']
+          assert u['universe_filter']['min_trading_days'] > 0
+          assert d['api']['requests_per_hour'] <= 600
+          assert 'price' in d['datasets_stage1']
+          print('設定檔正常；台北日期', today_tw())
+          "

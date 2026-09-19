@@ -1,0 +1,46 @@
+[project]
+name = "twquant"
+version = "0.1.0"
+description = "台股低風險智慧投資助理 — Phase 1 資料底座"
+requires-python = ">=3.10"
+dependencies = [
+    "requests>=2.32",
+    "pandas>=2.2",
+    "pyarrow>=16.0",
+    "duckdb>=1.0",
+    "pyyaml>=6.0",
+    "python-dotenv>=1.0",
+    "tqdm>=4.66",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/twquant"]
+
+[tool.ruff]
+# 120 而非 100：ruff 以「字元數」計算，但中文全形字顯示寬度是兩倍，
+# 100 字元的限制對中文註解等於只剩約 50 個字，會逼人把說明寫得殘缺。
+line-length = 120
+target-version = "py310"
+
+# 明確列舉規則集，CI 才不會因為 ruff 升版就突然變紅。
+# DTZ（時區）刻意保留：date.today() 在 UTC 容器上會取到錯誤的交易日，
+# 這類 bug 在台灣本機測試完全正常，只有上雲後才出錯。
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "DTZ", "RUF"]
+ignore = [
+    # RUF001/2/3 會把中文全形標點（：（）等）全部標成「疑似誤用半形」，
+    # 對一份以中文撰寫註解與訊息的程式庫來說是 503 個假警報。
+    # 假警報一多，這份檢查就沒人看了 —— 關掉比容忍更安全。
+    "RUF001", "RUF002", "RUF003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/*" = ["E402"]   # 腳本需先 sys.path.insert 才能 import twquant
+"tests/*" = ["E402"]
