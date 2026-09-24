@@ -60,6 +60,9 @@ jobs:
       - name: 端到端測試（合成資料，不需網路與 API token）
         run: uv run python tests/test_pipeline_synthetic.py
 
+      - name: 額度用盡回歸測試
+        run: uv run python tests/test_ingest_quota.py
+
       - name: 設定檔完整性
         run: |
           uv run python -c "

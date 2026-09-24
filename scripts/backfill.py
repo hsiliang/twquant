@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from twquant.data import ingest, pit_universe
-from twquant.data.finmind import FinMindClient
+from twquant.data.finmind import FinMindClient, FinMindQuotaExhausted
 from twquant.data.lake import dataset_summary, exists
 from twquant.settings import datasets_config
 
@@ -102,4 +102,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (FinMindQuotaExhausted, KeyboardInterrupt) as e:
+        print(f"\n已中斷（{type(e).__name__}），進度已存檔。重跑同一指令即續傳。")
+        raise SystemExit(130 if isinstance(e, KeyboardInterrupt) else 2) from None

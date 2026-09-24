@@ -20,6 +20,7 @@ Stage 2 只對倖存者抓其餘 8 個資料集。全量硬抓約 30,000 次(55h
 from __future__ import annotations
 
 import logging
+import time
 from datetime import timedelta
 
 import pandas as pd
@@ -33,6 +34,12 @@ from .lake import write_flat, write_partition
 log = logging.getLogger(__name__)
 
 CALENDAR_PROXY = "2330"  # 台積電：上市以來無長期停牌，是最可靠的交易日代理
+
+# 額度用盡時的冷卻策略。client 內建的指數退避總共只等約 2 分鐘，對「每小時」額度不夠；
+# 過去的寫法是直接跳到下一個資料集，結果在額度恢復前連續空轉掉 4 個資料集（2026-09-19）。
+# 現在改為原地冷卻、重試同一檔；冷卻 MAX_COOLDOWNS 次仍失敗才整個停下（不跳資料集）。
+QUOTA_COOLDOWN_SECONDS = 600
+MAX_COOLDOWNS = 7   # 約 70 分鐘，涵蓋一整個滑動視窗
 
 
 def build_trading_calendar(client: FinMindClient, start: str, end: str) -> list[str]:
@@ -83,7 +90,7 @@ def ingest_by_stock(
         try:
             ds_start = max(start, spec.get("available_from", start))
             for i, sid in enumerate(tqdm(pending, desc=f"ingest {name}", unit="stock")):
-                df = client.get(spec["dataset"], data_id=sid, start_date=ds_start, end_date=end)
+                df = _get_with_cooldown(client, spec["dataset"], sid, ds_start, end)
                 if not df.empty:
                     buffer.append(df)
                     rows += len(df)
@@ -93,13 +100,30 @@ def ingest_by_stock(
                     buffer = []
                     ckpt.save()
         except (FinMindQuotaExhausted, KeyboardInterrupt) as e:
+            # 不再跳到下一個資料集：額度沒恢復，下一個也只會空轉。整個停下，重跑即續傳。
             log.warning("%s 中斷（%s）—— 重跑即可續跑。", name, type(e).__name__)
+            raise
         finally:
             if buffer:
                 _flush_by_stock(name, buffer)
             ckpt.save()
         counts[name] = rows
     return counts
+
+
+def _get_with_cooldown(
+    client: FinMindClient, dataset: str, sid: str, start: str, end: str,
+) -> pd.DataFrame:
+    for n in range(MAX_COOLDOWNS + 1):
+        try:
+            return client.get(dataset, data_id=sid, start_date=start, end_date=end)
+        except FinMindQuotaExhausted:
+            if n == MAX_COOLDOWNS:
+                raise
+            log.warning("%s/%s 額度用盡，冷卻 %d 秒後重試（%d/%d）",
+                        dataset, sid, QUOTA_COOLDOWN_SECONDS, n + 1, MAX_COOLDOWNS)
+            time.sleep(QUOTA_COOLDOWN_SECONDS)
+    raise AssertionError("unreachable")
 
 
 def _flush_by_stock(name: str, buffer: list[pd.DataFrame]) -> None:
