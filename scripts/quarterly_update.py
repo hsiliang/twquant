@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import signal
 import sys
 from pathlib import Path
 
@@ -33,6 +34,8 @@ def targets() -> list[str]:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--plan", action="store_true")
+    ap.add_argument("--max-minutes", type=int, default=0,
+                    help="時間到就存檔停下（雲端 job 有 6 小時上限；被強制終止會來不及上傳進度）")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     ids = targets()
@@ -41,9 +44,20 @@ def main() -> int:
     print(f"季度更新：{len(ids)} 檔 × {len(daily.QUARTERLY_DATASETS)} 資料集 = {n:,} requests ≈ {n / rph:.1f} 小時")
     if a.plan:
         return 0
+    timed_out = False
+    if a.max_minutes:
+        def _stop(*_):
+            nonlocal timed_out
+            timed_out = True
+            raise KeyboardInterrupt
+        signal.signal(signal.SIGALRM, _stop)
+        signal.alarm(a.max_minutes * 60)
     try:
         print(daily.update_quarterly(FinMindClient(), ids, today_tw()))
     except (FinMindQuotaExhausted, KeyboardInterrupt) as e:
+        if timed_out:
+            print(f"達到 {a.max_minutes} 分鐘上限，進度已存檔；同一個月內下次執行會續傳。")
+            return 0
         print(f"已中斷（{type(e).__name__}）。同一個月內重跑即續傳。")
         return 2
     return 0

@@ -1,0 +1,70 @@
+name: 每日更新
+
+# 交易日 21:40（台北）＝ 13:40 UTC。融資融券約 21:00 公布。
+# GitHub 排程在尖峰時段可能延遲數十分鐘；隔天早上開盤前完成即可。
+# 休市日（颱風、連假）程式會自動略過；漏跑的日子下次執行會回看 7 天補齊。
+on:
+  schedule:
+    - cron: "40 13 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      start:
+        description: "起始日（YYYY-MM-DD，留空＝資料湖最新日往前 7 天）"
+        required: false
+
+# 與季度更新共用同一把鎖：兩個 job 同時 push 會互相覆蓋資料湖
+concurrency:
+  group: lake
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      FINMIND_TOKEN: ${{ secrets.FINMIND_TOKEN }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      TZ: Asia/Taipei
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - run: uv sync --frozen
+
+      - name: TWSE 連線檢查（GitHub 機器在海外，先確認沒被擋）
+        run: |
+          code=$(curl -s -o /tmp/twse.json -w '%{http_code}' -A 'Mozilla/5.0' \
+            'https://www.twse.com.tw/rwd/zh/afterTrading/BWIBBU_d?date=20260924&selectType=ALL&response=json')
+          echo "HTTP $code"; head -c 200 /tmp/twse.json; echo
+          [ "$code" = "200" ] || { echo "::error::TWSE 無法連線（HTTP $code），可能封鎖海外 IP"; exit 1; }
+
+      - name: 取回資料湖
+        run: uv run python scripts/sync_lake.py pull
+
+      - name: 每日更新
+        run: |
+          mkdir -p data/meta
+          args=""
+          [ -n "${{ github.event.inputs.start }}" ] && args="--start ${{ github.event.inputs.start }}"
+          uv run python scripts/daily_update.py $args 2>&1 | tee data/meta/daily_update.log
+          exit ${PIPESTATUS[0]}
+
+      # 只有更新與品質檢查都通過才上傳：壞資料不能覆蓋遠端的好資料
+      - name: 上傳資料湖
+        run: uv run python scripts/sync_lake.py push
+
+      - name: 保留日誌
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-update-${{ github.run_id }}
+          path: data/meta/daily_update.log
+          retention-days: 30
+          if-no-files-found: ignore

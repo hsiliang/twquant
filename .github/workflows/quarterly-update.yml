@@ -1,0 +1,56 @@
+name: 季度財報更新
+
+# 財報公告期限隔天起連跑 3 天、每晚 22:00（台北）＝ 14:00 UTC。
+# 全量約 2,700 requests ≈ 5 小時；每次最多跑 330 分鐘就存檔停下，隔天自動續傳
+# （checkpoint 以月份命名並同步到 R2），完成後的重複執行幾乎不花 request。
+#   一般公司：4/1（年報）、5/16、8/15、11/15
+#   金融業：  6/2、9/1、12/1（半年報期限 8/31，較晚）
+on:
+  schedule:
+    - cron: "0 14 1-3 4,9,12 *"
+    - cron: "0 14 2-4 6 *"
+    - cron: "0 14 16-18 5 *"
+    - cron: "0 14 15-17 8,11 *"
+  workflow_dispatch:
+
+concurrency:
+  group: lake
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      FINMIND_TOKEN: ${{ secrets.FINMIND_TOKEN }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      TZ: Asia/Taipei
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - run: uv sync --frozen
+
+      - name: 取回資料湖
+        id: pull
+        run: uv run python scripts/sync_lake.py pull
+
+      - name: 季度更新（330 分鐘上限，時間到自動存檔）
+        run: uv run python scripts/quarterly_update.py --max-minutes 330
+
+      # 逐股寫入是冪等的，部分完成的進度也值得保存 → 只要 pull 成功就上傳
+      - name: 上傳資料湖與進度
+        if: always() && steps.pull.outcome != 'failure'
+        run: uv run python scripts/sync_lake.py push
+
+      - name: 重建 PIT universe 並上傳
+        run: |
+          uv run python scripts/build_universe.py
+          uv run python scripts/sync_lake.py push

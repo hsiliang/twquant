@@ -27,9 +27,9 @@ Layer C  模擬交易與回饋
 | 層 | 選型 | 月成本 |
 |---|---|---|
 | 資料源 | 歷史回補：FinMind（免費 600 req/hr）；每日更新：TWSE 全市場端點（約 30 req/日） | $0 |
-| 儲存 | Parquet + DuckDB（Phase 5 移至 Cloudflare R2） | $0 |
-| 排程 | Cloudflare Cron Triggers | $0 |
-| 批次運算 | Cloud Run Jobs (asia-east1) | $0 |
+| 儲存 | Parquet + DuckDB；雲端排程用 Cloudflare R2 同步 | $0 |
+| 排程 | GitHub Actions cron（[設定](docs/cloud-setup.md)） | $0 |
+| 批次運算 | GitHub Actions（若 TWSE 擋海外 IP 再改 Cloud Run asia-east1） | $0 |
 | 模型訓練 | GitHub Actions | $0 |
 | 回測 | 自建向量化 cross-sectional | $0 |
 | ML | LightGBM（排序／分類，非報酬率回歸） | $0 |
