@@ -1,0 +1,76 @@
+"""Layer A → Layer B：當期候選清單（規格見 docs/phase4-agent-spec.md §1）。
+
+正選 = 兩軌回測在最近一個訊號日執行後的持股（含續抱緩衝，與實盤一致）；
+備取 = 同一訊號日排名緊接在後、未入選的股票，被否決時依序遞補。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+import pandas as pd
+
+from ..backtest import runs
+from ..data import pit_universe
+from ..strategy import momentum as sm
+from ..strategy import value as sv
+
+N_BACKUP = 10
+VALUE_FIELDS = ["PER", "dividend_yield", "roe_ttm", "debt_ratio", "vol", "s_value", "s_quality", "s_lowvol", "score"]
+MOM_FIELDS = ["rev_yoy3", "rev_persist6", "trend", "score"]
+
+
+@dataclass
+class Candidate:
+    track: str
+    stock_id: str
+    name: str
+    industry: str
+    signal_date: str
+    rank: int
+    weight: float          # 0 = 備取
+    factors: dict
+
+    def context(self) -> dict:
+        """送給 LLM 的結構化輸入（不含新聞與重大訊息，由呼叫端補上）。"""
+        return {"stock_id": self.stock_id, "name": self.name, "industry": self.industry,
+                "track": self.track, "signal_date": self.signal_date, "rank_in_track": self.rank,
+                "factors": self.factors}
+
+
+def _round(d: dict) -> dict:
+    return {k: (round(float(v), 4) if isinstance(v, (int, float)) and pd.notna(v) else
+                (None if not isinstance(v, (bool, str)) and pd.isna(v) else v)) for k, v in d.items()}
+
+
+def _pack(track: str, scored: pd.DataFrame, weights: dict[str, float], fields: list[str],
+          names: dict[str, str], date: str) -> list[Candidate]:
+    held = scored[scored["stock_id"].isin(weights)]
+    backup = scored[~scored["stock_id"].isin(weights)].head(N_BACKUP)
+    out = []
+    for df in (held, backup):
+        for r in df.itertuples():
+            out.append(Candidate(track, r.stock_id, names.get(r.stock_id, r.stock_id), r.industry, date,
+                                 int(r.rank), float(weights.get(r.stock_id, 0.0)),
+                                 _round({f: getattr(r, f, None) for f in fields})))
+    return out
+
+
+def current(m: runs.Market) -> list[Candidate]:
+    names = pit_universe.stock_attributes().set_index("stock_id")["stock_name"].to_dict()
+
+    vres, screened, vsig, _ = runs.value_track(m)
+    vd = vsig[-1]
+    vh = vres["價值軌"].holdings
+    vw = vh.loc[vh.index > vd].iloc[0].dropna() if (vh.index > vd).any() else vh.iloc[-1].dropna()
+    vscored = sv.score(screened[vd], sv.FACTOR_GROUPS)
+    out = _pack("價值軌", vscored, vw[vw > 0].to_dict(), VALUE_FIELDS, names, vd)
+
+    mres, msig, mfp = runs.momentum_track(m, {"動能軌": {}})
+    md = msig[-1]
+    mh = mres["動能軌"].holdings
+    mw = mh.loc[mh.index > md].iloc[0].dropna() if (mh.index > md).any() else mh.iloc[-1].dropna()
+    p = replace(sm.MomentumParams(), **{k: getattr(runs.value_params(), k) for k in (
+        "n_holdings", "max_industry_weight", "max_equity_exposure", "bear_equity_exposure")})
+    mscored = sm.score(sm.screen(mfp[mfp["date"] == md], p), p.factors)
+    out += _pack("動能軌", mscored, mw[mw > 0].to_dict(), MOM_FIELDS, names, md)
+    return out

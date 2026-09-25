@@ -45,6 +45,8 @@ PRIMARY_KEYS: dict[str, list[str]] = {
     "split_price": ["date", "stock_id"],
     "taiex": ["date", "stock_id"],
     "taiex_total_return": ["date", "stock_id"],
+    "material_info": ["date", "time", "stock_id", "subject"],     # 每日重大訊息（只有當日快照 → 每日累積）
+    "risk_snapshot": ["date", "stock_id", "flag", "detail"],      # 全額交割／處置／質押…每日快照
 }
 
 

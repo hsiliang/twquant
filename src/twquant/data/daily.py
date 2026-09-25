@@ -8,6 +8,7 @@
   month_revenue（OpenAPI 最新月份，1 request；每日重抓可補齊晚申報者）
   stock_info、delisting、par_value_change、split_price（FinMind 全市場表，4 requests）
   twse_delisted（TWSE 終止上市清單，1 request）
+  material_info、risk_snapshot（重大訊息與風險清單，TWSE 只給當日快照 → 每日累積；約 9 requests）
 
 季度（FinMind 逐股，財報只有逐股端點）：
   income_statement、balance_sheet、cash_flow、dividend，只抓近 QUARTERLY_LOOKBACK_DAYS 天。
@@ -96,6 +97,11 @@ def update_daily(end: date, start: date | None = None, c: td.TwseClient | None =
     out["capital_reduction"] = _write_by_year("capital_reduction",
                                               [_common(td.capital_reduction(c, ev_start, end))])
     out["month_revenue"] = _write_by_year("month_revenue", [_common(td.month_revenue(c))])
+
+    # Phase 4 風控：TWSE 只提供當下快照，沒有歷史 → 每天存下來
+    from ..agent import sources
+    out["material_info"] = _write_by_year("material_info", [_common(sources.material_info(c))])
+    out["risk_snapshot"] = _write_by_year("risk_snapshot", [_common(sources.risk_snapshot(c, end))])
     return out
 
 

@@ -81,6 +81,9 @@ jobs:
       - name: Walk-forward 測試（purge／embargo 無洩漏）
         run: uv run python tests/test_walkforward.py
 
+      - name: 敘事層測試（規則、schema、備援、證據檢查、遞補）
+        run: uv run python tests/test_agent.py
+
       - name: 設定檔完整性
         run: |
           uv run python -c "

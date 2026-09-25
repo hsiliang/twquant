@@ -49,8 +49,18 @@ class FakeClient:
         return None     # 其餘資料集：尚未公布
 
     def openapi(self, path):
-        return [{"出表日期": "1150917", "資料年月": "11508", "公司代號": "2330",
-                 "營業收入-當月營收": "514,805,337"}]
+        if path == "opendata/t187ap05_L":
+            return [{"出表日期": "1150917", "資料年月": "11508", "公司代號": "2330",
+                     "營業收入-當月營收": "514,805,337"}]
+        if path == "opendata/t187ap04_L":
+            return [{"發言日期": "1150105", "發言時間": "173000", "公司代號": "2330", "公司名稱": "台積電",
+                     "主旨 ": "公告董事會決議\r\n股利分派", "符合條款": "第14款", "事實發生日": "1150105",
+                     "說明": "例行"}]
+        if path == "announcement/punish":
+            return [{"Code": "1101", "DispositionPeriod": "115/01/05～115/01/16", "ReasonsOfDisposition": "連續三次"}]
+        if path == "opendata/t187ap09_L":
+            return [{"百分比": "50 以上", "公司名稱": "2330      台積電  55.10\r\n"}]
+        return []
 
 
 def main() -> int:
@@ -91,10 +101,18 @@ def main() -> int:
           int(rev["revenue"].iloc[0]) == 514805337000 and rev["date"].iloc[0] == "2026-09-01",
           f"{rev.to_dict('records')}")
 
+    mi = lake.read("material_info")
+    check("重大訊息累積（主旨去換行）", len(mi) == 1 and mi["subject"].iloc[0] == "公告董事會決議 股利分派",
+          f"{mi.to_dict('records')}")
+    rs = lake.read("risk_snapshot")
+    check("風險快照", sorted(rs["flag"]) == ["disposition", "pledge"]
+          and float(rs[rs["flag"] == "pledge"]["value"].iloc[0]) == 55.1, f"{rs.to_dict('records')}")
+
     # 重跑冪等：同一區間再跑一次，列數不變
     n0 = len(lake.read("price"))
     daily.update_daily(date(2026, 1, 5), start=date(2026, 1, 1), c=FakeClient())
-    check("重跑冪等", len(lake.read("price")) == n0 and len(lake.read("taiex")) == 2, "")
+    check("重跑冪等", len(lake.read("price")) == n0 and len(lake.read("taiex")) == 2
+          and len(lake.read("material_info")) == 1 and len(lake.read("risk_snapshot")) == 2, "")
 
     # stock_info 一檔多列：結果不得依 API 回傳順序而變（2026-09-25 事故回歸）
     info = pd.DataFrame(
