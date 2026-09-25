@@ -42,7 +42,7 @@ def revenue_signals(rev: pd.DataFrame) -> pd.DataFrame:
         persist6 = pos.rolling(6).sum()
         out.append(pd.DataFrame({
             "stock_id": sid, "p": g.index, "available_date": g["available_date"],
-            "rev_yoy3": yoy3, "rev_persist6": persist6,
+            "rev_yoy3": yoy3, "rev_persist6": persist6, "rev_yoy1": yoy1.clip(upper=YOY_CAP),
         }).dropna(subset=["available_date"]))
     return pd.concat(out, ignore_index=True)
 

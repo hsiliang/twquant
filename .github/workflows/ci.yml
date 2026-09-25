@@ -78,6 +78,9 @@ jobs:
       - name: 資料湖同步測試
         run: uv run python tests/test_storage_sync.py
 
+      - name: Walk-forward 測試（purge／embargo 無洩漏）
+        run: uv run python tests/test_walkforward.py
+
       - name: 設定檔完整性
         run: |
           uv run python -c "

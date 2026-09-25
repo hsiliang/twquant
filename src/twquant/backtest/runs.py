@@ -102,3 +102,29 @@ def blend(navs: list[pd.Series], weights: list[float]) -> pd.Series:
     r = pd.concat([n.pct_change() for n in navs], axis=1).dropna()
     port = (r * np.array(weights)).sum(axis=1)
     return (1 + port).cumprod().rename("blend")
+
+
+def ml_track(m: Market, pred: pd.DataFrame, fp: pd.DataFrame, score_cols: list[str]) -> dict[str, engine.Result]:
+    """以預測分數排序；投組規則（產業上限、緩衝、波動度曝險、空頭上限）與動能軌完全相同。"""
+    base = replace(sm.MomentumParams(), **{k: getattr(value_params(), k) for k in (
+        "n_holdings", "max_industry_weight", "max_equity_exposure", "bear_equity_exposure")})
+    ind = fp[["date", "stock_id", "industry"]]
+    sig = sorted(pred["date"].unique())
+    idx = {d: i for i, d in enumerate(m.ret.index)}
+    out = {}
+    for col in score_cols:
+        scored = {}
+        for d, g in pred.merge(ind, on=["date", "stock_id"]).groupby("date"):
+            g = g.assign(score=g[col])
+            g["rank"] = g["score"].rank(ascending=False, method="first").astype(int)
+            scored[d] = g.sort_values("rank")
+
+        def fn(d, current, scored=scored):
+            sc = scored.get(d)
+            if sc is None or sc.empty:
+                return dict.fromkeys(current, 0.0)
+            i = idx[d]
+            window = m.ret.iloc[max(0, i - base.vol_window + 1): i + 1]
+            return sm.target_weights(sc, current, bool(m.tx.at[d, "bear"]), window, base)
+        out[col] = engine.run(m.panel, sig, fn, start=sig[0])
+    return out
