@@ -72,6 +72,9 @@ jobs:
       - name: 動能軌測試
         run: uv run python tests/test_momentum_synthetic.py
 
+      - name: TWSE 日更解析與股票屬性確定性測試
+        run: uv run python tests/test_twse_daily.py
+
       - name: 設定檔完整性
         run: |
           uv run python -c "

@@ -4,18 +4,27 @@
 
 ## 下一步
 
-Phase 2 兩軌回測完成（2026-09-25）：
-- 價值軌 Sharpe 0.85 / MDD −22%（[結果](docs/phase2-value-results.md)）
-- 動能軌 Sharpe 1.05 / MDD −22%（[結果](docs/phase2-momentum-results.md)）
-- **50/50 組合 Sharpe 1.06 / MDD −21%**（建議作為 Phase 3 比較基準；加權報酬指數為 1.09 / −28.6%）
-
-下一步：待辦 #3 每日更新改寫。
+Phase 2 兩軌回測完成、每日更新改寫完成（2026-09-25）：
+- 價值軌 Sharpe 0.88 / MDD −22%（[結果](docs/phase2-value-results.md)）—— 達標但對產業分類敏感（大類分類時 0.79）
+- 動能軌 Sharpe 1.02 / MDD −22%（[結果](docs/phase2-momentum-results.md)）—— 穩健
+- **50/50 組合 Sharpe 1.06 / MDD −21%**（Phase 3 比較基準；加權報酬指數 1.09 / −28.6%）
+- 組合**沒有**改善 2018–2022（0.53 vs 價值軌 0.55）
 
 ```bash
 cd ~/Documents/VS\ code\ project/Claude/Finance
-uv run python scripts/backtest_value.py      # 價值軌回測（約 10 秒）
-uv run python scripts/backtest_momentum.py   # 動能軌＋歸因＋50/50 組合（約 10 秒）
-uv run python scripts/backfill.py --stage 3   # 除權息／減資資料（新增曾合格股票時）
+
+# 每個交易日 21:30 後（融資融券約 21:00 公布）—— 約 2 分鐘，不佔 FinMind 額度
+uv run python scripts/daily_update.py
+
+# 每季財報期限隔天：4/1、5/16、8/15、11/15；金融業再於 6/2、9/1、12/1 —— 約 5 小時，可續傳
+uv run python scripts/quarterly_update.py
+
+# 回測（各約 10 秒）
+uv run python scripts/backtest_value.py
+uv run python scripts/backtest_momentum.py
+
+# TWSE 欄位對應若有疑慮（例如 TWSE 改版）：逐欄比對 TWSE 與 FinMind 同日資料
+uv run python scripts/verify_twse_daily.py
 ```
 
 環境有問題時先跑：`uv run python scripts/doctor.py`
@@ -66,8 +75,15 @@ Ctrl-C 現在也會真的停止整個回補。回歸測試：`tests/test_ingest_
 |---|---|---|
 | 1 | **Phase 2 中長線價值軌**：規則基準 + 自建回測引擎 | ✅ 2026-09-25（[結果](docs/phase2-value-results.md)） |
 | 2 | **Phase 2 短線動能軌**：月營收動能＋趨勢濾網＋波動度控管 | ✅ 2026-09-25（[結果](docs/phase2-momentum-results.md)） |
-| 4 | **Phase 3 檢討項目**：週轉率（價值 157%、動能 257%，成本合計約 2.2%/年）、空頭濾網與 20% 現金的實際貢獻、動能軌換股時點敏感度 | Phase 3 |
-| 3 | ⏭ **每日更新改寫**：`daily_update.py` 逐股 × 10 資料集 ≈ 每天 12,590 requests（免費額度約 23 小時），不可行。改走 TWSE OpenAPI「全市場單日」端點（每資料集每天 1 request），FinMind 只留給歷史回補 | 回測有結果後 |
+| 4 | **Phase 3 檢討項目**：週轉率（價值 155%、動能 256%，成本合計約 2.2%/年）、2018–2022 兩軌同時失效、空頭濾網與 20% 現金的實際貢獻、動能軌換股時點敏感度、價值軌對產業分類的敏感度 | Phase 3 |
+| 3 | **每日更新改寫**：TWSE 全市場單日端點，約 30 requests／2 分鐘；對 FinMind 同日資料逐欄比對 0 不一致；季度財報仍用 FinMind 逐股 | ✅ 2026-09-25 |
+| 5 | **排程自動化**：本機 launchd 或 Phase 5 的 Cloud Run 定時觸發 `daily_update.py` | Phase 5 |
+
+## 2026-09-25 發現：股票屬性取決於 API 順序
+
+`stock_info` 一檔多列（大類＋細類、轉板前後），過去以「保留最後一列」去重，
+重抓後 125 檔產業別、2 檔市場別改變，回測跟著變。已改為固定規則（`pit_universe.stock_attributes`：
+細類產業、最新市場別），並加回歸測試。修正後「組合改善 2018–2022」由 ✅ 變 ❌。
 
 ## 已知限制（記錄，不處理）
 

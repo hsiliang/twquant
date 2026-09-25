@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import timedelta
 
 import pandas as pd
 from tqdm import tqdm
@@ -85,6 +84,7 @@ def ingest_by_stock(
     end: str,
     stage: str = "datasets_stage2",
     only: list[str] | None = None,
+    ckpt_prefix: str = "by_stock_",
 ) -> dict[str, int]:
     """逐股抓取；每檔每個資料集只需 1 次 request（一次帶回整段區間）。"""
     ensure_dirs()
@@ -94,7 +94,7 @@ def ingest_by_stock(
 
     counts: dict[str, int] = {}
     for name, spec in specs.items():
-        ckpt = Checkpoint(f"by_stock_{name}")
+        ckpt = Checkpoint(f"{ckpt_prefix}{name}")
         pending = [s for s in stock_ids if s not in ckpt]
         log.info("%s：待抓 %d 檔（已完成 %d）", name, len(pending), ckpt.count)
         buffer: list[pd.DataFrame] = []
@@ -145,29 +145,6 @@ def _flush_by_stock(name: str, buffer: list[pd.DataFrame]) -> None:
     df["_year"] = df["date"].astype(str).str[:4].astype(int)
     for y, part in df.groupby("_year"):
         write_partition(name, part.drop(columns=["_year"]), int(y))
-
-
-def daily_increment(
-    client: FinMindClient,
-    stock_ids: list[str],
-    lookback_days: int = 10,
-) -> dict[str, int]:
-    """每日增量：只抓近 N 日，並清掉 checkpoint 以強制重抓（去重由 write_partition 保證）。
-
-    回看 10 天是因為籌碼面與財報常延遲公布；重抓的成本很低（區間短），
-    但漏掉一次補正的成本是特徵悄悄用到錯誤的值。
-    """
-    end = today_tw()
-    start = (end - timedelta(days=lookback_days)).isoformat()
-    out: dict[str, int] = {}
-    for stage in ("datasets_stage1", "datasets_stage2"):
-        for name in datasets_config()[stage]:
-            ck = Checkpoint(f"by_stock_{name}")
-            for sid in stock_ids:
-                ck._done.discard(sid)
-            ck.save()
-        out.update(ingest_by_stock(client, stock_ids, start, end.isoformat(), stage=stage))
-    return out
 
 
 def default_backfill_range() -> tuple[str, str]:

@@ -24,6 +24,34 @@ from . import lake, twse
 log = logging.getLogger(__name__)
 
 
+# TaiwanStockInfo 一檔常有多列：大類＋細類（電子工業＋半導體業）、板別標籤（創新板）、
+# 舊名稱（觀光事業→觀光餐旅）、以及轉板前後的市場別（emerging→twse）。
+# 過去以「保留最後一列」去重，結果取決於 API 回傳順序 —— 2026-09-25 重抓後 125 檔產業別、
+# 2 檔市場別改變，回測結果跟著變。這裡改為固定規則：
+#   市場別：最新日期的列；同日依 twse > tpex > emerging
+#   產業別：優先採細類（TWSE 現行官方分類），大類與板別標籤只在沒有細類時使用；同層依字母序
+GENERIC_INDUSTRIES = frozenset({"電子工業", "化學生技醫療", "其他", "創新板股票", "創新版股票", "觀光事業"})
+MARKET_PRIORITY = {"twse": 0, "tpex": 1, "emerging": 2}
+
+
+def stock_attributes() -> pd.DataFrame:
+    """stock_id → (stock_name, market, industry, date)，一檔一列、結果與 API 回傳順序無關。"""
+    info = lake.read("stock_info")
+    if info.empty:
+        return pd.DataFrame(columns=["stock_id", "stock_name", "market", "industry", "date"])
+    d = info.assign(stock_id=info["stock_id"].astype(str),
+                    _mp=info["type"].map(MARKET_PRIORITY).fillna(9),
+                    _d=info["date"].astype(str))
+    mk = (d.sort_values(["stock_id", "_d", "_mp"], ascending=[True, False, True])
+           .drop_duplicates("stock_id")[["stock_id", "stock_name", "type", "date"]]
+           .rename(columns={"type": "market"}))
+    ind = d.assign(_g=d["industry_category"].isin(GENERIC_INDUSTRIES).astype(int))
+    ind = (ind.sort_values(["stock_id", "_g", "industry_category"])
+              .drop_duplicates("stock_id")[["stock_id", "industry_category"]]
+              .rename(columns={"industry_category": "industry"}))
+    return mk.merge(ind, on="stock_id")
+
+
 def _market_map() -> pd.DataFrame:
     """建立 stock_id → (market, industry, source) 對照。
 
@@ -32,7 +60,10 @@ def _market_map() -> pd.DataFrame:
     無法解析者標記 unresolved，由 config 決定納入或排除 —— 但先量測比例，再決定政策。
     """
     frames = []
-    for src, name in (("info", "stock_info"), ("warrant", "stock_info_with_warrant")):
+    attrs = stock_attributes()
+    if not attrs.empty:
+        frames.append(attrs[["stock_id", "market", "industry"]].assign(market_source="info"))
+    for src, name in (("warrant", "stock_info_with_warrant"),):
         df = lake.read(name)
         if df.empty:
             continue
@@ -244,15 +275,15 @@ def universe_seed(common_stock_only: bool = True) -> pd.DataFrame:
       會以 market 未知的身分進入宇宙。這個比例由 quality.check_universe() 量測，
       若偏高則需接 TWSE「終止上市公司」清單來標記市場別。
     """
-    info = lake.read("stock_info")
+    info = stock_attributes()
     delist = lake.read("delisting")
     frames = []
     if not info.empty:
         frames.append(pd.DataFrame({
-            "stock_id": info["stock_id"].astype(str),
-            "stock_name": info.get("stock_name"),
-            "market": info.get("type"),
-            "industry": info.get("industry_category"),
+            "stock_id": info["stock_id"],
+            "stock_name": info["stock_name"],
+            "market": info["market"],
+            "industry": info["industry"],
             "status": "listed",
             "delist_date": pd.NA,
         }))

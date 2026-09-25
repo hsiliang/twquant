@@ -32,7 +32,8 @@ PRIMARY_KEYS: dict[str, list[str]] = {
     "balance_sheet": ["date", "stock_id", "type"],
     "cash_flow": ["date", "stock_id", "type"],
     "dividend": ["date", "stock_id"],
-    "stock_info": ["stock_id"],
+    # 一檔多列（大類＋細類、興櫃→上市）；唯一值由 pit_universe.stock_attributes() 決定
+    "stock_info": ["stock_id", "type", "industry_category"],
     "stock_info_with_warrant": ["stock_id"],
     "delisting": ["stock_id"],
     "twse_delisted": ["stock_id", "date"],
@@ -84,6 +85,19 @@ def write_flat(name: str, df: pd.DataFrame) -> Path:
         df = df.drop_duplicates(subset=keys, keep="last")
     df.to_parquet(target, index=False, compression="zstd")
     return target
+
+
+def upsert_flat(name: str, df: pd.DataFrame) -> int:
+    """不分區小表的增量寫入：與既有資料合併、依主鍵去重（新資料優先）。回傳新增的列數。"""
+    target = RAW_DIR / name / "data.parquet"
+    if target.exists():
+        existing = pd.read_parquet(target)
+        before = len(existing)
+        df = pd.concat([existing, df], ignore_index=True)
+    else:
+        before = 0
+    write_flat(name, df)
+    return len(pd.read_parquet(target)) - before
 
 
 def exists(name: str) -> bool:
