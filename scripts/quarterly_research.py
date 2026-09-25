@@ -35,6 +35,7 @@ MIN_SHARPE_GAIN, MAX_MDD_WORSE = 0.10, 0.02
 FACTOR_SIGN = {"ep": 1, "dividend_yield": 1, "roe_ttm": 1, "debt_ratio": -1, "vol_250": -1,
                "rev_yoy3": 1, "rev_persist6": 1, "ret_120_skip20": 1}
 OUT = LEDGER_DIR / "research"
+FACTS: dict = {}          # 給白話摘要通知用的關鍵結果
 
 
 def quarter_label(d: date) -> str:
@@ -81,7 +82,7 @@ def verdict(base: dict, alt: dict, months: float, wins: int, tot: int) -> str:
         return "資料不足"
     ok = (alt["sharpe"] - base["sharpe"] >= MIN_SHARPE_GAIN and alt["MDD"] >= base["MDD"] - MAX_MDD_WORSE
           and tot and wins / tot >= 2 / 3)
-    return "✅ 符合採用條件 → 需使用者核准才可變更規格" if ok else "❌ 未符合採用條件，維持規格"
+    return "✅ 符合採用條件 → 自動採用" if ok else "❌ 未符合採用條件，維持規格"
 
 
 def section_tracking(m, navs: dict[str, pd.Series]) -> list[str]:
@@ -90,6 +91,7 @@ def section_tracking(m, navs: dict[str, pd.Series]) -> list[str]:
     lines = ["## A. 策略追蹤（凍結後新樣本外，" + OOS_START + " 起）", "",
              "| | 交易日 | 報酬 | 年化波動 | Sharpe | 最大回撤 |", "|---|---|---|---|---|---|"]
     lines += [fmt_stats(k, stats(v)) for k, v in rows.items()]
+    FACTS["tracking"] = {k: stats(v) for k, v in rows.items()}
     sig = report.monthly_day_signals(m.tx, "2012-12-01", 11)
     fp = ml.feature_panel(sig, m.ret)
     fp = fp[(fp["ni_ttm"] > 0) & fp["fwd_ret"].notna()]
@@ -146,8 +148,16 @@ def section_hypotheses(m) -> tuple[list[str], dict[str, pd.Series]]:
         ins_b, ins_a = metrics.summarize(base_nav)["sharpe"], metrics.summarize(alt_res.nav)["sharpe"]
         oos = f"{b['sharpe']:.2f} → {a['sharpe']:.2f}" if "sharpe" in a and "sharpe" in b else "資料不足"
         mdd = f"{b['MDD']:.1%} → {a['MDD']:.1%}" if "MDD" in a and "MDD" in b else "—"
+        v = verdict(b, a, months, w, t)
+        FACTS.setdefault("verdicts", []).append((hid, track, v))
+        if v.startswith("✅"):                       # 使用者授權：符合事先登記的條件即自動採用
+            from twquant.strategy import adopted
+            if adopted.adopt(hid, track, f"新樣本外 {months:.0f} 個月 Sharpe {b['sharpe']:.2f}→{a['sharpe']:.2f}",
+                             today_tw()):
+                FACTS.setdefault("newly_adopted", []).append(f"{hid}（{track}）")
         lines.append(f"| {hid} | {track} | {oos} | {mdd} | {w}/{t} | {verdict(b, a, months, w, t)} | "
                      f"{ins_b:.2f} → {ins_a:.2f} |")
+    FACTS["months"] = months
     lines += ["", "「設計期」是凍結前的資料，假說本身就是從那段資料看出來的，**不能作為採用的證據**。"]
     return lines, base
 
@@ -155,11 +165,12 @@ def section_hypotheses(m) -> tuple[list[str], dict[str, pd.Series]]:
 def section_lightgbm(m) -> list[str]:
     import phase3_ml
     r = phase3_ml.run(m)
+    FACTS["ml"] = r
     return ["## D. LightGBM 重跑（walk-forward，門檻不變）", "",
             f"- OOS {r['oos_start']} ~ {r['oos_end']}：LightGBM Sharpe **{r['sharpe_ml']:.2f}** vs 規則策略 "
             f"{r['sharpe_base']:.2f}（門檻 {r['target']:.2f}）；MDD {r['mdd_ml']:.2%}；"
             f"5 個 seed 達標 {r['n_seed_ok']} 個；OOS Rank IC {r['oos_ic']:+.4f}",
-            f"- 判定：{'✅ 通過 → 需使用者核准才可上線' if r['passed'] else '❌ 未通過，維持規則策略'}"]
+            f"- 判定：{'✅ 通過 → 列為待升級' if r['passed'] else '❌ 未通過，維持規則策略'}"]
 
 
 def section_llm(m, skip: bool) -> list[str]:
@@ -172,6 +183,7 @@ def section_llm(m, skip: bool) -> list[str]:
         e = json.loads((META_DIR / "eval_risk_guard.json").read_text(encoding="utf-8"))
         provs = sorted({r.get("provider") for r in e["rows"] if r.get("provider")})
         ok = e["recall"] >= 0.9 and e["false_veto_rate"] <= 0.1 and e["errors"] == 0
+        FACTS["llm"] = {"ok": ok, "recall": e["recall"], "fpr": e["false_veto_rate"]}
         lines.append(f"- 地雷測試集（現行模型 {', '.join(provs)}）：recall {e['recall']:.0%}、"
                      f"誤否決 {e['false_veto_rate']:.0%}、錯誤 {e['errors']} → {'✅' if ok else '❌ 需檢查模型'}")
     # 事後檢查：通過審查的股票，之後是否大跌或被列入全額交割／處置
@@ -190,10 +202,36 @@ def section_llm(m, skip: bool) -> list[str]:
                     if r <= -0.30:
                         rows.append(f"| {sig} | {track} | {sid} {it['candidate']['name']} | {r:+.1%} |")
     lines.append(f"- 事後檢查：通過審查 {n} 檔次，其中之後下跌 ≥ 30% 的有 {len(rows)} 檔次")
+    FACTS["crashes"] = (len(rows), n)
     if rows:
         lines += ["", "| 訊號日 | 軌 | 股票 | 訊號日至今報酬 |", "|---|---|---|---|", *rows,
                   "", "這些案例應回頭檢查：當時的重大訊息／新聞是否已有警訊但 LLM 放行 → 可加入地雷測試集。"]
     return lines
+
+
+def plain_summary(label: str) -> str:
+    """給投資新手看的 5 行摘要（白話、不用術語）。"""
+    out = [f"這一季（{label}）的檢查結果："]
+    tr = FACTS.get("tracking", {})
+    if tr.get("50/50 組合", {}).get("ret") is not None:
+        out.append(f"・策略表現（{OOS_START} 起）：選股組合 {tr['50/50 組合']['ret']:+.1%}，"
+                   f"大盤 {tr.get('加權報酬指數', {}).get('ret', float('nan')):+.1%}")
+    else:
+        out.append(f"・策略表現：新資料從 {OOS_START} 才開始累積，還看不出結果")
+    adopted = FACTS.get("newly_adopted", [])
+    if adopted:
+        out.append(f"・策略調整：{'、'.join(adopted)} 通過檢驗，已自動採用（下次選股起生效）")
+    else:
+        out.append(f"・策略調整：新資料 {FACTS.get('months', 0):.0f} 個月，需要 {MIN_MONTHS} 個月才夠判斷 → 維持原策略")
+    if "ml" in FACTS:
+        out.append("・機器學習模型：" + ("勝過目前策略 → 列為待升級（需要改程式，我會在下次對話處理）"
+                                     if FACTS["ml"]["passed"] else "仍沒有勝過目前策略 → 不採用"))
+    if "llm" in FACTS:
+        out.append("・地雷股偵測：" + (f"正常（測試題抓到 {FACTS['llm']['recall']:.0%}）" if FACTS["llm"]["ok"]
+                                  else "⚠ 測試沒過，我會換模型後重測"))
+    c, n = FACTS.get("crashes", (0, 0))
+    out.append(f"・通過審查後大跌 3 成以上的股票：{c} 檔（共審查 {n} 檔次）")
+    return "\n".join(out)
 
 
 def main() -> int:
@@ -225,6 +263,11 @@ def main() -> int:
     if summary := os.getenv("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as f:
             f.write(md + "\n")
+    if not a.manual:
+        from twquant import notify
+        text = plain_summary(label) + "\n\n※ 這是模擬帳戶的研究報告，不是投資建議。"
+        res = notify.notify(f"台股小助手｜每季研究報告 {label}", text)
+        print("\n" + text + "\n發送結果：", res or "未設定通知管道")
     return 0
 
 

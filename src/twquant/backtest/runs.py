@@ -24,8 +24,11 @@ class Market:
     n_jumps: int
 
 
+ETFS = ("0050", "006208")      # 小資金的核心部位（元大台灣50、富邦台50，追蹤同一指數）
+
+
 def load_market() -> Market:
-    ids = pit_universe.all_stock_ids_ever()
+    ids = sorted(set(pit_universe.all_stock_ids_ever()) | set(ETFS))
     panel = prices.load_panel(ids, start="2011-06-01")
     ret = prices.adjusted_returns(panel["close"], panel["adj"])
     n_events = int((panel["adj"] != 1.0).sum().sum())
@@ -48,7 +51,7 @@ def value_params() -> sv.ValueParams:
 
 
 def value_track(m: Market, variants: dict[str, dict] | None = None,
-                param_overrides: dict[str, dict] | None = None):
+                param_overrides: dict[str, dict] | None = None, **run_kw):
     """回傳 (results, 篩選後面板, 訊號日, factor panel)。
 
     variants: 名稱 → 因子面向；param_overrides: 名稱 → ValueParams 覆寫欄位（例如 {"buffer_rank": 60}）。
@@ -69,12 +72,12 @@ def value_track(m: Market, variants: dict[str, dict] | None = None,
         return fn
 
     ov = param_overrides or {}
-    results = {k: engine.run(m.panel, sig, make_fn(g, replace(P, **ov.get(k, {}))), start=sig[0])
+    results = {k: engine.run(m.panel, sig, make_fn(g, replace(P, **ov.get(k, {}))), start=sig[0], **run_kw)
                for k, g in variants.items()}
     return results, screened, sig, fp
 
 
-def momentum_track(m: Market, variants: dict[str, dict]):
+def momentum_track(m: Market, variants: dict[str, dict], **run_kw):
     """variants: 名稱 → MomentumParams 的覆寫欄位。"""
     base = replace(sm.MomentumParams(), **{k: getattr(value_params(), k) for k in (
         "n_holdings", "max_industry_weight", "max_equity_exposure", "bear_equity_exposure")})
@@ -98,7 +101,7 @@ def momentum_track(m: Market, variants: dict[str, dict]):
             return sm.target_weights(sc, current, bool(m.tx.at[d, "bear"]), window, p)
         return fn
 
-    results = {k: engine.run(m.panel, sig, make_fn(replace(base, **ov)), start=sig[0])
+    results = {k: engine.run(m.panel, sig, make_fn(replace(base, **ov)), start=sig[0], **run_kw)
                for k, ov in variants.items()}
     return results, sig, fp
 

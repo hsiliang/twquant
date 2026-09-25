@@ -33,12 +33,14 @@ EVENT_LOOKBACK_DAYS = 45
 QUARTERLY_LOOKBACK_DAYS = 400
 QUARTERLY_DATASETS = ("income_statement", "balance_sheet", "cash_flow", "dividend")
 COMMON_STOCK = r"[1-9]\d{3}"   # 與 pit_universe.universe_seed 相同：只留普通股
+KEEP_ETFS = ("0050", "006208")  # 小資金核心部位的 ETF（config/account.yaml）也要每日更新
 
 
 def _common(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty or "stock_id" not in df:
         return df
-    return df[df["stock_id"].astype(str).str.fullmatch(COMMON_STOCK)]
+    sid = df["stock_id"].astype(str)
+    return df[sid.str.fullmatch(COMMON_STOCK) | sid.isin(KEEP_ETFS)]
 
 
 def _write_by_year(name: str, frames: list[pd.DataFrame]) -> int:
@@ -109,9 +111,30 @@ def update_daily(end: date, start: date | None = None, c: td.TwseClient | None =
     return out
 
 
-def update_reference(client: FinMindClient, end: date) -> dict[str, int]:
-    """宇宙種子與全市場事件表（FinMind 4 requests ＋ TWSE 1 request）。"""
+def ensure_etf_history(client: FinMindClient, end: date) -> dict[str, int]:
+    """核心 ETF 的完整歷史（股價＋除息）：資料湖缺早年資料時才向 FinMind 補抓（每檔 2 requests）。
+
+    每日 TWSE 更新只帶當天；ETF 不在逐股回補的宇宙種子內，因此由這裡自我修復。
+    """
     out: dict[str, int] = {}
+    for sid in KEEP_ETFS:
+        # 以加權指數的交易日為準，檢查這檔 ETF 從 2013 起「每個交易日」都有資料（缺任何一段都補抓）
+        gap = lake.query(f"""
+            SELECT count(*) AS n FROM {{taiex}} t
+            LEFT JOIN (SELECT date FROM {{price}} WHERE stock_id = '{sid}') p USING (date)
+            WHERE t.date >= '2013-01-01' AND p.date IS NULL
+        """).iloc[0]["n"]
+        if gap <= 10:              # 容許少數停牌日（例如 0050 於 2025-06 分割停止交易 5 天）
+            continue
+        for name, ds in (("price", "TaiwanStockPrice"), ("dividend_result", "TaiwanStockDividendResult")):
+            df = client.get(ds, data_id=sid, start_date="2011-01-01", end_date=end.isoformat())
+            out[f"{sid}_{name}"] = _write_by_year(name, [df])
+    return out
+
+
+def update_reference(client: FinMindClient, end: date) -> dict[str, int]:
+    """宇宙種子與全市場事件表（FinMind 4 requests ＋ TWSE 1 request）＋ 核心 ETF 歷史自我修復。"""
+    out: dict[str, int] = ensure_etf_history(client, end)
     for name, spec in datasets_config()["datasets_once"].items():
         df = client.get(spec["dataset"])
         if df.empty:

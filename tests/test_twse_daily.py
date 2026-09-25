@@ -82,7 +82,8 @@ def main() -> int:
     check("週末不發請求", c.calls.count("afterTrading/MI_INDEX") == 3, f"{c.calls.count('afterTrading/MI_INDEX')}")
 
     px = lake.read("price")
-    check("只留普通股", sorted(px["stock_id"].unique()) == ["1101", "2330"], f"{sorted(px['stock_id'].unique())}")
+    check("只留普通股＋核心 ETF（特別股 2891B 排除）", sorted(px["stock_id"].unique()) == ["0050", "1101", "2330"],
+          f"{sorted(px['stock_id'].unique())}")
     r = px[(px["stock_id"] == "2330") & (px["date"] == "2026-01-05")].iloc[0]
     check("股價解析", r["Trading_Volume"] == 1234567 and r["close"] == 1010.0 and r["spread"] == 10.0, f"{r.to_dict()}")
     z = px[px["stock_id"] == "1101"].iloc[0]

@@ -49,6 +49,11 @@ def datasets_config() -> dict[str, Any]:
     return _load_yaml("datasets.yaml")
 
 
+@cache
+def account_config() -> dict[str, Any]:
+    return _load_yaml("account.yaml")
+
+
 def finmind_token() -> str:
     """未設 token 時仍可運作，但速率降為 300/hr。"""
     return os.getenv("FINMIND_TOKEN", "").strip()

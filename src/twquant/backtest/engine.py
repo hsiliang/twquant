@@ -39,7 +39,7 @@ class Costs:
 
 @dataclass
 class Result:
-    nav: pd.Series            # 每日收盤淨值
+    nav: pd.Series            # 每日收盤淨值（含當日轉入的資金）
     trades: pd.DataFrame      # 每筆成交
     holdings: pd.DataFrame    # 每個換股日執行後的持股權重
     costs_total: float
@@ -79,7 +79,7 @@ def liquidate_delisted(shares: dict[str, float], cash: float, d: str, delisted: 
 
 def rebalance(shares: dict[str, float], cash: float, target: dict[str, float], px_now: pd.Series,
               mark: pd.Series, d: str, costs: Costs, min_trade_frac: float = 0.01,
-              ) -> tuple[float, list[dict], float, dict]:
+              whole_shares: bool = False) -> tuple[float, list[dict], float, dict]:
     """以 px_now（當日開盤價）換股到 target；先賣後買，現金不足時等比例縮減。
 
     今天沒有開盤價（停牌）的持股以 mark（前一日收盤）計值，但今天不可交易。
@@ -104,6 +104,10 @@ def rebalance(shares: dict[str, float], cash: float, target: dict[str, float], p
             continue
         px = px_now[s] * (1 - slip)
         q = shares[s] if full_exit else min(shares[s], -dv / px_now[s])
+        if whole_shares and not full_exit:
+            q = float(int(q))                    # 台股最小單位 1 股（盤中零股）
+            if q <= 0:
+                continue
         notional = q * px
         c = costs.fee(notional) + notional * costs.tax_rate_sell
         shares[s] -= q
@@ -124,6 +128,12 @@ def rebalance(shares: dict[str, float], cash: float, target: dict[str, float], p
         px = px_now[s] * (1 + slip)
         c = costs.fee(budget)
         q = (budget - c) / px
+        if whole_shares:
+            q = float(int(q))                    # 買不起 1 股就不買，錢留在現金
+            if q <= 0:
+                continue
+            c = costs.fee(q * px)
+            budget = q * px + c
         shares[s] = shares.get(s, 0.0) + q
         cash -= budget
         cost += c + q * px_now[s] * slip
@@ -139,7 +149,9 @@ def mark_to_market(shares: dict[str, float], cash: float, close: pd.Series) -> f
 
 def run(panel: dict[str, pd.DataFrame], signal_dates: list[str], target_fn: TargetFn,
         start: str, capital: float = 10_000_000, costs: Costs | None = None,
-        min_trade_frac: float = 0.01) -> Result:
+        min_trade_frac: float = 0.01, contributions: dict[str, float] | None = None,
+        whole_shares: bool = False) -> Result:
+    """contributions：{交易日: 金額} —— 當日開盤前入帳（模擬每月發薪後轉入），於下一次換股時投入。"""
     costs = costs or Costs.from_config()
     opn, cls, adj = panel["open"], panel["close"], panel["adj"]
     days = [d for d in cls.index if d >= start]
@@ -153,7 +165,9 @@ def run(panel: dict[str, pd.DataFrame], signal_dates: list[str], target_fn: Targ
     cost_total = 0.0
     pending: str | None = None
 
+    flows = contributions or {}
     for i, d in enumerate(days):
+        cash += flows.get(d, 0.0)                                              # 0) 定期轉入
         apply_events(shares, adj.loc[d])                                       # 1) 公司事件
         gone = {s for s in shares if d > last_px_day[s]}                       # 2) 下市
         cash, t, c = liquidate_delisted(shares, cash, d, gone, last_close.loc[days[i - 1]] if i else None, costs)
@@ -162,7 +176,7 @@ def run(panel: dict[str, pd.DataFrame], signal_dates: list[str], target_fn: Targ
         if pending is not None:                                                # 3) 昨天的訊號，今天開盤成交
             target = target_fn(pending, set(shares))
             cash, t, c, snap = rebalance(shares, cash, target, opn.loc[d], last_close.loc[days[i - 1]],
-                                         d, costs, min_trade_frac)
+                                         d, costs, min_trade_frac, whole_shares)
             trades += t
             cost_total += c
             snaps.append(snap)

@@ -58,3 +58,25 @@ def turnover(trades: pd.DataFrame, nav: pd.Series) -> float:
     t = trades[trades["side"].isin(["buy", "sell"])]
     years = len(nav) / TRADING_DAYS
     return t["notional"].sum() / 2 / nav.mean() / years
+
+
+def time_weighted(nav: pd.Series, flows: dict[str, float]) -> pd.Series:
+    """扣除轉入資金後的「每單位淨值」：衡量投資本身的報酬與回撤，不被新投入的錢灌水。"""
+    f = pd.Series(flows).reindex(nav.index).fillna(0.0)
+    r = (nav - f) / nav.shift(1) - 1
+    return (1 + r.fillna(0.0)).cumprod()
+
+
+def xirr(nav: pd.Series, flows: dict[str, float], initial: float) -> float:
+    """資金加權年化報酬（考慮每筆投入的時間點），用二分法求解。"""
+    import datetime as _dt
+    t0 = _dt.date.fromisoformat(nav.index[0])
+    cfs = [(0.0, -initial)] + [((_dt.date.fromisoformat(d) - t0).days / 365.25, -a)
+                               for d, a in flows.items() if d in nav.index and d != nav.index[0]]
+    cfs.append(((_dt.date.fromisoformat(nav.index[-1]) - t0).days / 365.25, float(nav.iloc[-1])))
+    npv = lambda r: sum(c / (1 + r) ** t for t, c in cfs)  # noqa: E731
+    lo, hi = -0.99, 1.0
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if npv(mid) > 0 else (lo, mid)
+    return (lo + hi) / 2

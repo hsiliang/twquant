@@ -3,7 +3,8 @@
 僅鎖定台股上市（TWSE），雙軌策略（短線動能 / 中長線價值），
 以「確定性運算層 + LLM 敘事層」分離的架構建構，部署於零成本雲端。
 
-**接續指令見 [NEXT.md](NEXT.md)。** 策略變更規則見 [研究守則](docs/research-protocol.md)。
+**接續指令見 [NEXT.md](NEXT.md)。** 策略變更規則見 [研究守則](docs/research-protocol.md)；
+模擬帳戶為小資金設定（10 萬＋每月 5,000、70% ETF＋30% 選股，見 [small-account.md](docs/small-account.md)）。
 
 ---
 

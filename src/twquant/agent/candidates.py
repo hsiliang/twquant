@@ -91,21 +91,31 @@ def _pack(track: str, scored: pd.DataFrame, weights: dict[str, float], fields: l
 
 
 def current(m: runs.Market) -> list[Candidate]:
+    """持股數依 config/account.yaml（小資金每軌 10 檔、續抱緩衝 = 2 倍持股數，與研究版 20／40 同比例）。"""
+    from ..settings import account_config
+    from ..strategy import adopted
+    n = int(account_config()["holdings_per_track"])
+    ov = {"n_holdings": n, "buffer_rank": 2 * n}
+    # 已自動採用的研究假說（docs/research-protocol.md）：H1 品質面只用 ROE、H2 續抱緩衝放寬為 3 倍持股數
+    v_ov = {**ov, "buffer_rank": 3 * n} if adopted.is_on("H2", "價值軌") else ov
+    m_ov = {**ov, "buffer_rank": 3 * n} if adopted.is_on("H2", "動能軌") else ov
+    v_groups = {**sv.FACTOR_GROUPS, "quality": ["roe_ttm"]} if adopted.is_on("H1", "價值軌") else sv.FACTOR_GROUPS
     names = pit_universe.stock_attributes().set_index("stock_id")["stock_name"].to_dict()
 
-    vres, screened, vsig, _ = runs.value_track(m)
+    vres, screened, vsig, _ = runs.value_track(m, {"價值軌": v_groups}, param_overrides={"價值軌": v_ov})
     vd = vsig[-1]
     vh = vres["價值軌"].holdings
     vw = vh.loc[vh.index > vd].iloc[0].dropna() if (vh.index > vd).any() else vh.iloc[-1].dropna()
-    vscored = sv.score(screened[vd], sv.FACTOR_GROUPS)
+    vscored = sv.score(screened[vd], v_groups)
     out = _pack("價值軌", vscored, vw[vw > 0].to_dict(), VALUE_FIELDS, names, vd)
 
-    mres, msig, mfp = runs.momentum_track(m, {"動能軌": {}})
+    mres, msig, mfp = runs.momentum_track(m, {"動能軌": m_ov})
     md = msig[-1]
     mh = mres["動能軌"].holdings
     mw = mh.loc[mh.index > md].iloc[0].dropna() if (mh.index > md).any() else mh.iloc[-1].dropna()
-    p = replace(sm.MomentumParams(), **{k: getattr(runs.value_params(), k) for k in (
-        "n_holdings", "max_industry_weight", "max_equity_exposure", "bear_equity_exposure")})
+    base = {k: getattr(runs.value_params(), k) for k in (
+        "n_holdings", "max_industry_weight", "max_equity_exposure", "bear_equity_exposure")}
+    p = replace(sm.MomentumParams(), **{**base, **m_ov})
     mscored = sm.score(sm.screen(mfp[mfp["date"] == md], p), p.factors)
     out += _pack("動能軌", mscored, mw[mw > 0].to_dict(), MOM_FIELDS, names, md)
     return out

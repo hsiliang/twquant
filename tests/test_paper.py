@@ -87,6 +87,23 @@ def main() -> int:
     except RuntimeError:
         pass
 
+    # 定期定額帳戶：開帳日不交易（避免用開帳前的開盤價成交）；每月轉入後當日開盤買入、只買整數股
+    led2 = Ledger(Path(tempfile.mkdtemp(prefix="ledger_dca_")))
+    led2.open(DAYS[0], 10_000, {"core": 1.0})
+    led2.state.sleeves["core"].standing_target = {"1101": 1.0}
+    c1 = engine.Costs(0.001425, 0.6, 1.0, 0.003, 30)
+    for i, d in enumerate(DAYS[:25]):
+        fl = {"core": 5_000.0} if i == 21 else None
+        led2.step(d, p["open"].loc[d], lc.loc[d], lc.loc[DAYS[i - 1]] if i else None, p["adj"].loc[d], set(),
+                  costs=c1, flows=fl, whole_shares=True)
+    tr2 = pd.read_csv(led2.root / "trades.csv", dtype={"stock_id": str})
+    buys = tr2[tr2["side"] == "buy"]
+    check("開帳日不交易", DAYS[0] not in set(buys["date"]), f"{buys['date'].tolist()}")
+    check("定期定額：開帳隔日與轉入日買入", set(buys["date"]) == {DAYS[1], DAYS[21]}, f"{buys['date'].tolist()}")
+    q = led2.state.sleeves["core"].shares["1101"]
+    check("只買整數股", q == int(q), f"{q}")
+    check("累計投入", led2.state.sleeves["core"].contributed == 15_000, f"{led2.state.sleeves['core'].contributed}")
+
     # 開休市日曆
     closed = {"2026-09-25", "2026-09-28"}
     ltd = calendar.last_trading_day_of_month(date(2026, 9, 1), closed)

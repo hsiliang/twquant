@@ -19,13 +19,21 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from twquant.backtest import prices, report
+from twquant.backtest import engine, prices, report
 from twquant.data import lake, pit_universe
 from twquant.paper.ledger import LEDGER_DIR, Ledger
-from twquant.settings import META_DIR
+from twquant.settings import META_DIR, account_config
 
-CAPITAL = 10_000_000
-SLEEVES = {"價值軌": 0.5, "動能軌": 0.5}
+ACC = account_config()
+CAPITAL = float(ACC["initial_capital"])
+SLEEVES = dict(ACC["allocation"])
+CORE = "核心ETF"
+STOCK_SLEEVES = [k for k in SLEEVES if k != CORE]
+
+
+def costs() -> engine.Costs:
+    c = engine.Costs.from_config()
+    return engine.Costs(c.fee_rate, c.fee_discount, float(ACC["fee_minimum"]), c.tax_rate_sell, c.slippage_bps)
 
 
 def cmd_step(led: Ledger) -> int:
@@ -33,12 +41,16 @@ def cmd_step(led: Ledger) -> int:
     if led.state is None:
         start = tx.index[-1]
         led.open(start, CAPITAL, SLEEVES)
-        print(f"開帳：{start}，資金 NT${CAPITAL:,}（{'、'.join(f'{k} {v:.0%}' for k, v in SLEEVES.items())}）")
+        if CORE in led.state.sleeves:
+            led.state.sleeves[CORE].standing_target = {ACC["core_etf"]: 1.0}
+        led.save()
+        print(f"開帳：{start}，資金 NT${CAPITAL:,.0f}（{'、'.join(f'{k} {v:.0%}' for k, v in SLEEVES.items())}），"
+              f"每月轉入 NT${ACC['monthly_contribution']:,}")
     last = led.state.last_date or led.state.start_date
     held = sorted({s for sl in led.state.sleeves.values() for s in sl.shares} |
                   {s for sl in led.state.sleeves.values() if sl.pending for s in sl.pending["target"]})
     start = (date.fromisoformat(last) - timedelta(days=45)).isoformat()
-    ids = sorted(set(pit_universe.all_stock_ids_ever()) | set(held))
+    ids = sorted(set(pit_universe.all_stock_ids_ever()) | set(held) | {ACC["core_etf"]})
     p = prices.load_panel(ids, start=start)
     lc = p["close"].ffill()
     days = [d for d in p["close"].index if d > last or (led.state.last_date is None and d >= last)]
@@ -48,11 +60,18 @@ def cmd_step(led: Ledger) -> int:
     dl = lake.read("delisting")
     delist_date = dict(zip(dl["stock_id"].astype(str), dl["date"].astype(str), strict=False)) if not dl.empty else {}
     idx = list(p["close"].index)
+    monthly = float(ACC["monthly_contribution"])
     for d in days:
         i = idx.index(d)
         gone = {s for s, dd in delist_date.items() if dd <= d}
-        navs = led.step(d, p["open"].loc[d], lc.loc[d], lc.loc[idx[i - 1]] if i else None, p["adj"].loc[d], gone)
-        print(f"  {d}：" + "、".join(f"{k} {v:,.0f}" for k, v in navs.items()) + f"，合計 {sum(navs.values()):,.0f}")
+        # 每月第一個交易日轉入（開帳當天不轉入：起始資金已入帳）
+        first_of_month = i > 0 and idx[i - 1][:7] != d[:7] and d > led.state.start_date
+        flows = {k: monthly * w for k, w in SLEEVES.items()} if first_of_month else None
+        navs = led.step(d, p["open"].loc[d], lc.loc[d], lc.loc[idx[i - 1]] if i else None, p["adj"].loc[d], gone,
+                        costs=costs(), flows=flows, whole_shares=bool(ACC["whole_shares"]))
+        note = f"（轉入 {monthly:,.0f}）" if flows else ""
+        parts = "、".join(f"{k} {v:,.0f}" for k, v in navs.items())
+        print(f"  {d}{note}：{parts}，合計 {sum(navs.values()):,.0f}")
     return 0
 
 
@@ -86,7 +105,7 @@ def cmd_orders(led: Ledger) -> int:
         print("沒有審查報告，不下單")
         return 0
     placed = []
-    for sleeve in SLEEVES:
+    for sleeve in STOCK_SLEEVES:
         rows = rv.get(sleeve, [])
         if not rows:
             continue
@@ -110,20 +129,22 @@ def cmd_status(led: Ledger) -> int:
     if led.state is None or led.nav().empty:
         print("尚無帳本")
         return 0
-    nav = led.nav().pivot(index="date", columns="sleeve", values="nav")
-    nav["合計"] = nav.sum(axis=1)
-    tr = report.taiex_total_return(nav.index[0], nav.index[-1])
-    first = nav.iloc[0]
-    lines = [f"## Paper Trading（開帳 {led.state.start_date}，最新 {led.state.last_date}）", "",
-             "| | 淨值 | 開帳以來 |", "|---|---|---|"]
-    for c in nav.columns:
-        lines.append(f"| {c} | {nav[c].iloc[-1]:,.0f} | {nav[c].iloc[-1] / first[c] - 1:+.2%} |")
-    if len(tr) > 1:
-        lines.append(f"| 加權報酬指數 | — | {tr.iloc[-1] / tr.iloc[0] - 1:+.2%} |")
-    lines += ["", "| 帳戶 | 現金 | 持股數 | 待執行訂單 |", "|---|---|---|---|"]
+    navdf = led.nav()
+    last = navdf[navdf["date"] == navdf["date"].max()].set_index("sleeve")
+    total = last["nav"].sum()
+    invested = last["contributed"].sum() if "contributed" in last else total
+    lines = [f"## 模擬帳戶（開帳 {led.state.start_date}，最新 {led.state.last_date}）", "",
+             f"**市值 NT${total:,.0f}**｜累計投入 NT${invested:,.0f}｜"
+             f"{'賺' if total >= invested else '虧'} NT${abs(total - invested):,.0f}"
+             f"（{total / invested - 1:+.1%}）", "",
+             "| 帳戶 | 市值 | 投入 | 現金 | 持股 | 等待成交 |", "|---|---|---|---|---|---|"]
     for k, sl in led.state.sleeves.items():
-        pend = f"{len(sl.pending['target'])} 檔（訊號 {sl.pending['signal_date']}）" if sl.pending else "—"
-        lines.append(f"| {k} | {sl.cash:,.0f} | {len(sl.shares)} | {pend} |")
+        row = last.loc[k] if k in last.index else None
+        pend = f"{len(sl.pending['target'])} 檔" if sl.pending else "—"
+        held = ("、".join(f"{s} {q:,.0f} 股" for s, q in sl.shares.items()) if sl.standing_target
+                else f"{len(sl.shares)} 檔")
+        lines.append(f"| {k} | {row['nav']:,.0f} | {sl.contributed:,.0f} | {sl.cash:,.0f} | {held} | {pend} |"
+                     if row is not None else f"| {k} | — | — | — | — | {pend} |")
     md = "\n".join(lines)
     print(md)
     if summary := os.getenv("GITHUB_STEP_SUMMARY"):

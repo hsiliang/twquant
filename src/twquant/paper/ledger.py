@@ -25,6 +25,8 @@ class Sleeve:
     cash: float
     shares: dict[str, float] = field(default_factory=dict)
     pending: dict | None = None          # {"signal_date": str, "target": {sid: weight}, "source": str}
+    standing_target: dict | None = None  # 定期定額帳戶（例如 {"006208": 1.0}）：有新資金就在當日開盤買入
+    contributed: float = 0.0             # 累計投入（起始資金＋每月轉入）
 
 
 @dataclass
@@ -49,7 +51,8 @@ class Ledger:
     def open(self, start_date: str, capital: float, sleeves: dict[str, float]) -> None:
         if self.state is not None:
             raise RuntimeError("帳本已存在；不可重新開帳（會覆蓋交易紀錄）")
-        self.state = State(start_date, None, {k: Sleeve(cash=capital * w) for k, w in sleeves.items()})
+        self.state = State(start_date, None, {k: Sleeve(cash=capital * w, contributed=capital * w)
+                                               for k, w in sleeves.items()})
         self.save()
 
     def save(self) -> None:
@@ -81,27 +84,45 @@ class Ledger:
 
     def step(self, d: str, open_row: pd.Series, close_row: pd.Series, mark_row: pd.Series | None,
              adj_row: pd.Series, delisted: set[str], costs: engine.Costs | None = None,
-             min_trade_frac: float = 0.01) -> dict[str, float]:
-        """推進一個交易日。close_row 與 mark_row 需已 ffill（停牌股沿用最後收盤價）。"""
+             min_trade_frac: float = 0.01, flows: dict[str, float] | None = None,
+             whole_shares: bool = False) -> dict[str, float]:
+        """推進一個交易日。close_row 與 mark_row 需已 ffill（停牌股沿用最後收盤價）。
+
+        flows：{帳戶: 金額}，當日開盤前入帳（每月轉入）。
+        """
         st = self.state
         if st.last_date is not None and d <= st.last_date:
             raise ValueError(f"{d} 已記帳（最後記帳日 {st.last_date}）")
         costs = costs or engine.Costs.from_config()
         navs, trades, navrows = {}, [], []
+        flows = flows or {}
         for name, sl in st.sleeves.items():
+            if flows.get(name):
+                sl.cash += flows[name]
+                sl.contributed += flows[name]
+                trades.append({"date": d, "stock_id": "現金", "side": "deposit", "notional": flows[name],
+                               "cost": 0.0, "sleeve": name})
             engine.apply_events(sl.shares, adj_row)
             sl.cash, t, _ = engine.liquidate_delisted(sl.shares, sl.cash, d, delisted, mark_row, costs)
             trades += [{**x, "sleeve": name} for x in t]
+            mark = mark_row if mark_row is not None else close_row
             if sl.pending and d > sl.pending["signal_date"]:
                 sl.cash, t, _, _ = engine.rebalance(sl.shares, sl.cash, sl.pending["target"], open_row,
-                                                    mark_row if mark_row is not None else close_row,
-                                                    d, costs, min_trade_frac)
+                                                    mark, d, costs, min_trade_frac, whole_shares)
                 trades += [{**x, "sleeve": name, "signal_date": sl.pending["signal_date"]} for x in t]
                 sl.pending = None
+            elif sl.standing_target and sl.cash > 0 and d > st.start_date and (flows.get(name) or not sl.shares):
+                # 開帳日不交易：開帳發生在當日收盤後，不能回頭用當日開盤價成交。
+                # 定期定額：只在「有新資金」（或尚未建倉）的那天開盤買入 —— 零頭留到下個月一起買，
+                # 不每天用零錢下小單。金額買不起 1 股時 rebalance 會自動略過。
+                sl.cash, t, _, _ = engine.rebalance(sl.shares, sl.cash, sl.standing_target, open_row,
+                                                    mark, d, costs, 0.0, whole_shares)
+                trades += [{**x, "sleeve": name, "signal_date": "定期定額"} for x in t]
             nav = engine.mark_to_market(sl.shares, sl.cash, close_row)
             navs[name] = nav
             navrows.append({"date": d, "sleeve": name, "nav": round(nav, 2), "cash": round(sl.cash, 2),
-                            "positions": len(sl.shares), "exposure": round(1 - sl.cash / nav, 4) if nav else 0})
+                            "positions": len(sl.shares), "exposure": round(1 - sl.cash / nav, 4) if nav else 0,
+                            "contributed": round(sl.contributed, 2)})
         st.last_date = d
         self._append("nav.csv", navrows)
         self._append("trades.csv", [{"date": x["date"], "sleeve": x["sleeve"], "stock_id": x["stock_id"],
