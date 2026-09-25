@@ -29,8 +29,16 @@ ML = "LightGBM（5 seed 平均）"
 
 def main() -> int:
     logging.basicConfig(level=logging.WARNING)
+    r = run()
+    print("\n".join(r["lines"]))
+    print(f"\n報告：{OUT / 'report.md'}")
+    return 0
+
+
+def run(m: runs.Market | None = None) -> dict:
+    """完整 walk-forward 與同期比較；回傳報告行與關鍵數字（每季研究報告也會呼叫）。"""
     OUT.mkdir(parents=True, exist_ok=True)
-    m = runs.load_market()
+    m = m or runs.load_market()
     sig = report.monthly_day_signals(m.tx, "2012-12-01", 11)
 
     fp = ml.feature_panel(sig, m.ret)
@@ -110,9 +118,9 @@ def main() -> int:
     ]
     (OUT / "report.md").write_text("\n".join(lines), encoding="utf-8")
     pd.DataFrame({**navs, **{f"seed {c[7:]}": n for c, n in seed_navs.items()}}).to_csv(OUT / "nav.csv")
-    print("\n".join(lines))
-    print(f"\n報告：{OUT / 'report.md'}")
-    return 0
+    return {"lines": lines, "sharpe_ml": s_ml["sharpe"], "sharpe_base": s_base["sharpe"], "target": target,
+            "mdd_ml": s_ml["MDD"], "n_seed_ok": n_seed_ok, "passed": passed, "oos_ic": float(ic.mean()),
+            "oos_start": start, "oos_end": navs[ML].index[-1]}
 
 
 if __name__ == "__main__":

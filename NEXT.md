@@ -36,6 +36,7 @@ uv run python scripts/monthly_review.py          # 候選審查（需 GEMINI_API
 uv run python scripts/eval_risk_guard.py         # 地雷測試集（換 LLM 模型後必跑）
 uv run python scripts/sync_lake.py pull && uv run python scripts/paper_trade.py status   # 看帳本
 uv run python scripts/health.py --check          # 健康狀態
+uv run python scripts/quarterly_research.py --skip-llm   # 本機試跑每季研究報告（不上傳）
 
 # TWSE 欄位對應若有疑慮（例如 TWSE 改版）：逐欄比對 TWSE 與 FinMind 同日資料
 uv run python scripts/verify_twse_daily.py
@@ -92,8 +93,9 @@ Ctrl-C 現在也會真的停止整個回補。回歸測試：`tests/test_ingest_
 | 4 | **Phase 3**：LightGBM ＋ walk-forward；未通過、回退規則策略；附帶檢討換股時點、週轉來源、2018–22 | ✅ 2026-09-25（[結果](docs/phase3-results.md)） |
 | 7 | **Phase 4 敘事層**：確定性風控＋免費 LLM 論點與否決；地雷 recall 100%／誤否決 0% | ✅ 2026-09-26（[結果](docs/phase4-results.md)） |
 | 8 | **價值軌審查晚一天**：以 TWSE 開休市日曆在月底當天判斷最後交易日 | ✅ 2026-09-26 |
+| 10 | **每季研究報告**：凍結後追蹤、帳本 vs 回測、研究假說、LightGBM 重跑、LLM 地雷測試＋事後檢查；只報告不自動套用（[守則](docs/research-protocol.md)） | ✅ 每季 1/5、4/5、7/5、10/5 |
 | 9 | **Phase 5 Paper Trading**：帳本（重播＝回測）、健康檢查、成本量測 | 🔄 累積 20 交易日中 |
-| 6 | **研究假說（需新資料驗證，不可直接套用）**：拿掉「低負債」子因子（幾乎每年負 IC）、放寬續抱緩衝降週轉、空頭濾網與 20% 現金的實際貢獻 | 有新資料時 |
+| 6 | **研究假說**：H1 拿掉低負債、H2 緩衝放寬到 60 —— 已登記於 [研究守則](docs/research-protocol.md)，由每季研究報告以新樣本外檢驗（≥ 24 個月才做結論） | 自動追蹤中 |
 | 3 | **每日更新改寫**：TWSE 全市場單日端點，約 30 requests／2 分鐘；對 FinMind 同日資料逐欄比對 0 不一致；季度財報仍用 FinMind 逐股 | ✅ 2026-09-25 |
 | 5 | **雲端排程**：GitHub Actions（每日 21:40、每季 3 晚）＋ R2 存資料湖；每日 21:40 GitHub Actions 自動執行，資料湖在 R2；實測整段約 2.5 分鐘（[docs/cloud-setup.md](docs/cloud-setup.md)）。季度 workflow 尚未實跑，首次排程 11/15 | ✅ 2026-09-25 |
 

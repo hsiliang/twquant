@@ -47,24 +47,30 @@ def value_params() -> sv.ValueParams:
     )
 
 
-def value_track(m: Market, variants: dict[str, dict] | None = None):
-    """回傳 (results, 篩選後面板, 訊號日, factor panel)。variants: 名稱 → 因子面向。"""
+def value_track(m: Market, variants: dict[str, dict] | None = None,
+                param_overrides: dict[str, dict] | None = None):
+    """回傳 (results, 篩選後面板, 訊號日, factor panel)。
+
+    variants: 名稱 → 因子面向；param_overrides: 名稱 → ValueParams 覆寫欄位（例如 {"buffer_rank": 60}）。
+    """
     sig = report.month_end_signals(m.tx, _first_signal_month(universe_config()["backfill"]["backtest_start"]))
     fp = fv.factor_panel(sig, m.ret)
     screened = {d: sv.screen(g) for d, g in fp.groupby("date")}
     P = value_params()
     variants = variants or {"價值軌": sv.FACTOR_GROUPS}
 
-    def make_fn(groups):
+    def make_fn(groups, p):
         cache = {d: sv.score(g, groups) for d, g in screened.items()}
 
         def fn(d, current):
             if d not in cache or cache[d].empty:
                 return dict.fromkeys(current, 0.0)
-            return sv.target_weights(cache[d], current, bool(m.tx.at[d, "bear"]), P)
+            return sv.target_weights(cache[d], current, bool(m.tx.at[d, "bear"]), p)
         return fn
 
-    results = {k: engine.run(m.panel, sig, make_fn(g), start=sig[0]) for k, g in variants.items()}
+    ov = param_overrides or {}
+    results = {k: engine.run(m.panel, sig, make_fn(g, replace(P, **ov.get(k, {}))), start=sig[0])
+               for k, g in variants.items()}
     return results, screened, sig, fp
 
 
