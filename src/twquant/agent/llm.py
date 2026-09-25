@@ -28,6 +28,13 @@ class LLMError(RuntimeError):
     """所有供應商都失敗。"""
 
 
+class QuotaExhausted(LLMError):
+    """免費額度用完（HTTP 429 RESOURCE_EXHAUSTED）—— 重試無用，本次執行暫停使用該供應商。"""
+
+
+BREAKER_SECONDS = 900   # 額度用完的供應商暫停 15 分鐘（實測：gemini-3-flash 免費層只有 20 次/日）
+
+
 @cache
 def config() -> dict:
     with open(CONFIG_DIR / "llm.yaml", encoding="utf-8") as f:
@@ -42,6 +49,7 @@ class Provider:
     model: str
     rpm: int
     _stamps: list[float] = field(default_factory=list)
+    dead_until: float = 0.0
 
     def _throttle(self) -> None:
         now = time.monotonic()
@@ -52,12 +60,14 @@ class Provider:
 
     def chat(self, messages: list[dict], temperature: float, timeout: int, session=None) -> str:
         s = session or requests
-        for attempt in range(4):
+        for attempt in range(3):
             self._throttle()
             r = s.post(self.base_url.rstrip("/") + "/chat/completions", timeout=timeout,
                        headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
                        json={"model": self.model, "messages": messages, "temperature": temperature,
                              "response_format": {"type": "json_object"}})
+            if r.status_code == 429 and ("RESOURCE_EXHAUSTED" in r.text or "quota" in r.text.lower()):
+                raise QuotaExhausted(f"{self.name} 免費額度用完：{r.text[:200]}")
             if r.status_code in (429, 500, 502, 503, 504):
                 wait = 10 * 2 ** attempt
                 log.warning("%s HTTP %d，%ds 後重試", self.name, r.status_code, wait)
@@ -102,6 +112,9 @@ def complete_json(messages: list[dict], validate: Callable[[dict], None],
         raise LLMError("沒有可用的 LLM 供應商：請在 .env 設定 GEMINI_API_KEY 或 GROQ_API_KEY")
     errors, attempts = [], 0
     for p in chain:
+        if p.dead_until > time.monotonic():
+            errors.append(f"{p.name}: 額度用完，暫停中")
+            continue
         for _ in range(cfg["max_retries_per_provider"] + 1):
             attempts += 1
             try:
@@ -110,6 +123,11 @@ def complete_json(messages: list[dict], validate: Callable[[dict], None],
                 return Completion(data, p.name, p.model, attempts)
             except (ValueError, KeyError, TypeError) as e:          # JSON／schema 不合格 → 重試
                 errors.append(f"{p.name}: {e}")
+            except QuotaExhausted as e:                               # 額度用完 → 熔斷
+                p.dead_until = time.monotonic() + BREAKER_SECONDS
+                log.warning("%s 免費額度用完，暫停 %d 秒", p.name, BREAKER_SECONDS)
+                errors.append(str(e)[:120])
+                break
             except (LLMError, requests.RequestException) as e:        # 供應商不可用 → 換下一個
                 errors.append(f"{p.name}: {e}")
                 break

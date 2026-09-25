@@ -3,6 +3,9 @@
 
     uv run python scripts/monthly_review.py              # 需要 GEMINI_API_KEY 或 GROQ_API_KEY
     uv run python scripts/monthly_review.py --dry-run    # 只跑確定性規則（不呼叫 LLM）
+    uv run python scripts/monthly_review.py --if-new-signal   # 雲端每日執行：有新訊號日才審查
+
+--if-new-signal 以 data/checkpoints/review_state.json 記錄已審查的訊號日（會同步到 R2）。
 
 輸出：data/meta/reviews/<日期>/review.md 與 review.json
 """
@@ -11,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import re
 import sys
 from dataclasses import asdict
@@ -24,7 +28,9 @@ from twquant.agent import candidates, llm, pipeline, sources, thesis
 from twquant.backtest import runs
 from twquant.data import lake
 from twquant.data.twse_daily import TwseClient
-from twquant.settings import META_DIR, today_tw
+from twquant.settings import CHECKPOINT_DIR, META_DIR, today_tw
+
+STATE = CHECKPOINT_DIR / "review_state.json"
 
 STATUS = {"accepted": "✅ 入選", "rule_veto": "⛔ 規則否決", "llm_veto": "⛔ LLM 否決", "error": "⚠ 待人工確認"}
 
@@ -80,6 +86,7 @@ def render(decisions: dict[str, list[pipeline.Decision]], today, dry: bool) -> s
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true", help="只跑確定性規則，不呼叫 LLM")
+    ap.add_argument("--if-new-signal", action="store_true", help="兩軌訊號日都已審查過就跳過")
     a = ap.parse_args()
     logging.basicConfig(level=logging.WARNING)
     today = today_tw()
@@ -90,6 +97,11 @@ def main() -> int:
 
     m = runs.load_market()
     cands = candidates.current(m)
+    signals = {c.track: c.signal_date for c in cands}
+    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    if a.if_new_signal and all(state.get(t) == d for t, d in signals.items()):
+        print(f"沒有新的訊號日（已審查：{state}），跳過。")
+        return 0
     snap, mat = load_evidence(today)
     review_fn = None if a.dry_run else (lambda ctx: thesis.review(ctx, chain=chain))
 
@@ -109,11 +121,18 @@ def main() -> int:
     (out / "review.md").write_text(md, encoding="utf-8")
     (out / "review.json").write_text(json.dumps(
         {t: [{"status": d.status, "candidate": asdict(d.cand), "flags": [asdict(f) for f in d.flags],
-              "review": asdict(d.review) if d.review else None, "replaces": d.replaces, "error": d.error}
+              "review": asdict(d.review) if d.review else None, "replaces": d.replaces, "error": d.error,
+              "llm_input": d.context}
              for d in ds] for t, ds in decisions.items()}, ensure_ascii=False, indent=2, default=str),
         encoding="utf-8")
     print(md)
     print(f"\n報告：{out / 'review.md'}")
+    if summary := os.getenv("GITHUB_STEP_SUMMARY"):       # 雲端執行時顯示在 Actions 頁面
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write(md)
+    if not a.dry_run:
+        STATE.parent.mkdir(parents=True, exist_ok=True)
+        STATE.write_text(json.dumps(signals, ensure_ascii=False))
     covered = all(d.review is not None for ds in decisions.values() for d in ds if d.status == "accepted")
     return 0 if (a.dry_run or covered) else 1
 

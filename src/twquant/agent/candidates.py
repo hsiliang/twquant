@@ -31,10 +31,45 @@ class Candidate:
     factors: dict
 
     def context(self) -> dict:
-        """送給 LLM 的結構化輸入（不含新聞與重大訊息，由呼叫端補上）。"""
+        """送給 LLM 的結構化輸入（不含新聞與重大訊息，由呼叫端補上）。
+
+        因子一律轉成「中文名稱＋單位」：原始值（例如營收年增 2.0 = +200%）會讓模型誤讀單位。
+        """
         return {"stock_id": self.stock_id, "name": self.name, "industry": self.industry,
-                "track": self.track, "signal_date": self.signal_date, "rank_in_track": self.rank,
-                "factors": self.factors}
+                "track": self.track, "signal_date": self.signal_date,
+                "rank_in_track": f"{self.track}第 {self.rank} 名",
+                "factors": readable_factors(self.factors)}
+
+
+def _pct(v, cap=None):
+    s = f"{v:+.1%}"
+    return f"{s}（已達上限）" if cap is not None and v >= cap else s
+
+
+# 因子 → （中文名稱, 格式化函式）
+FACTOR_LABELS = {
+    "PER": ("本益比（倍）", lambda v: f"{v:.1f}"),
+    "dividend_yield": ("現金殖利率", lambda v: f"{v:.2f}%"),
+    "roe_ttm": ("近四季 ROE", lambda v: f"{v:.1%}"),
+    "debt_ratio": ("負債比", lambda v: f"{v:.0%}"),
+    "vol": ("近 250 日日報酬波動度", lambda v: f"{v:.2%}"),
+    "s_value": ("價值面分數（宇宙內百分位）", lambda v: f"{v:.0%}"),
+    "s_quality": ("品質面分數（宇宙內百分位）", lambda v: f"{v:.0%}"),
+    "s_lowvol": ("低波動分數（宇宙內百分位）", lambda v: f"{v:.0%}"),
+    "rev_yoy3": ("近 3 個月營收年增率", lambda v: _pct(v, cap=2.0)),
+    "rev_persist6": ("近 6 個月中營收年增為正的月數", lambda v: f"{int(v)} 個月"),
+    "trend": ("股價在 60 日均線之上", lambda v: "是" if str(v) == "True" else "否"),
+}
+
+
+def readable_factors(f: dict) -> dict:
+    out = {}
+    for k, v in f.items():
+        if k == "score" or v is None:
+            continue                              # 模型總分對投資人沒有意義，不提供
+        label, fmt = FACTOR_LABELS.get(k, (k, str))
+        out[label] = fmt(v)
+    return out
 
 
 def _round(d: dict) -> dict:

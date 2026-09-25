@@ -2,18 +2,28 @@
 # 目前全部使用免費層（2026-09 實測額度，供應商可能隨時調整）。
 # 升級收費模型：在 providers 最前面加一個供應商（例如 gemini-pro 或 Claude 的 OpenAI 相容端點），
 # 並把對應的 key 填進 .env 與 GitHub secrets，程式不需修改。
+#
+# ⚠ 2026-09-25 實測：gemini-2.5-flash 雖仍出現在模型清單，但「新用戶已無法使用」（HTTP 404）；
+#   gemini-3-flash-preview 免費只有 20 次/日；免費模型會無預警下架、過載（503）或額度用完（429），
+#   因此準備三個模型，額度用完的會熔斷 15 分鐘（agent/llm.py）。
+#   換模型後請重跑 scripts/eval_risk_guard.py 確認地雷辨識仍達標。
 providers:
-  - name: gemini-flash
+  - name: gemini-flash-lite
     base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
     api_key_env: GEMINI_API_KEY          # Google AI Studio 免費 key（免信用卡）
-    model: "gemini-2.5-flash"            # 免費約 10 次/分、250 次/日
-    requests_per_minute: 8
+    model: "gemini-flash-lite-latest"    # 免費額度較大；地雷測試集分擔的 8 案全對
+    requests_per_minute: 12
   - name: groq
     base_url: "https://api.groq.com/openai/v1/"
     api_key_env: GROQ_API_KEY            # Groq 免費 key（免信用卡）
-    model: "openai/gpt-oss-120b"         # 免費約 30 次/分、1,000 次/日
-    requests_per_minute: 20
+    model: "openai/gpt-oss-120b"         # 免費 8K tokens/分；每次審查約 2–3K tokens → 每分鐘最多約 3 次
+    requests_per_minute: 3               # 單獨評估：recall 94%、誤否決 0%
+  - name: gemini-3-flash
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
+    api_key_env: GEMINI_API_KEY
+    model: "gemini-3-flash-preview"      # 品質最好但免費只有 20 次/日 → 放最後當緊急備援
+    requests_per_minute: 8
 
 temperature: 0
-timeout_seconds: 90
+timeout_seconds: 120
 max_retries_per_provider: 2              # JSON 或 schema 驗證失敗時重試次數

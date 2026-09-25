@@ -91,6 +91,16 @@ def main() -> int:
     sess = FakeSession({"a.example": [(401, "bad key")], "b.example": [(200, _ok())]})
     check("401 直接換供應商", thesis.review(ctx, chain=[p1, p2], session=sess).provider == "b")
 
+    # 3b) 額度用完 → 熔斷：之後的呼叫直接略過該供應商，不再浪費時間重試
+    p1.dead_until = 0.0
+    quota = '{"error": {"status": "RESOURCE_EXHAUSTED", "message": "quota exceeded"}}'
+    sess = FakeSession({"a.example": [(429, quota)], "b.example": [(200, _ok()), (200, _ok())]})
+    thesis.review(ctx, chain=[p1, p2], session=sess)
+    thesis.review(ctx, chain=[p1, p2], session=sess)
+    check("額度用完熔斷", [u.split("/")[2] for u in sess.calls] == ["a.example", "b.example", "b.example"],
+          f"{sess.calls}")
+    p1.dead_until = 0.0
+
     # 4) 證據檢查：引用對得上 → 否決成立；對不上 → 降為警示
     subj = "本公司董事會決議向法院聲請重整及緊急處分"
     ctx = {"stock_id": "2330", "news": [], "material_info": [{"date": "2026-09-20", "subject": subj, "detail": ""}]}

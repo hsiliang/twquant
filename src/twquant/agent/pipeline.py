@@ -25,6 +25,7 @@ class Decision:
     review: Review | None = None
     replaces: str | None = None          # 遞補者：取代了哪一檔
     error: str = ""
+    context: dict | None = None          # 當時送給 LLM 的完整輸入（供事後查證）
 
 
 def build_context(c: Candidate, flags: list[guard.Flag], material: pd.DataFrame,
@@ -61,7 +62,8 @@ def run_track(cands: list[Candidate], snapshot: pd.DataFrame, material: pd.DataF
             d.status = "rule_veto"
         elif review_fn is not None:
             try:
-                d.review = review_fn(build_context(c, flags, material, news_fn(c), asof))
+                d.context = build_context(c, flags, material, news_fn(c), asof)
+                d.review = review_fn(d.context)
                 if d.review.veto:
                     d.status = "llm_veto"
             except Exception as e:        # LLM 全數失敗 → 不放行也不否決，標記為待人工確認

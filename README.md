@@ -33,7 +33,7 @@ Layer C  模擬交易與回饋
 | 模型訓練 | GitHub Actions | $0 |
 | 回測 | 自建向量化 cross-sectional | $0 |
 | ML | LightGBM（排序／分類，非報酬率回歸） | $0 |
-| LLM | 三層路由：Qwen/DeepSeek → Gemini Flash → Gemini Pro | ~US$3 |
+| LLM | 免費層路由：Gemini Flash-Lite → Groq gpt-oss-120b → Gemini 3 Flash（`config/llm.yaml`） | $0 |
 | 下單 | 永豐 Shioaji（官方 Agent Skill） | $0 |
 
 ## Roadmap
@@ -43,7 +43,7 @@ Layer C  模擬交易與回饋
 | **P1** | 資料底座 | 任取 2015 年某日能還原當日真實可交易清單（含日後下市股） | ✅ 2026-09-25 |
 | P2 | 規則基準線（先不上 ML） | 中長線軌 15 年 Sharpe > 0.8、MDD < 25% 且可歸因 | ✅ 價值 0.88 / −22%、動能 1.02 / −22%、50/50 組合 1.06 / −21%（大盤 1.09 / −28.6%） |
 | P3 | LightGBM + Walk-Forward | OOS Sharpe 較 P2 提升 > 20%，否則回退規則策略 | ❌ 1.14 vs 1.17 → 已回退規則策略（[結果](docs/phase3-results.md)） |
-| P4 | Agentic Skills + LLM | 每檔有論點，risk-guard 能攔下已知地雷股 | |
+| P4 | Agentic Skills + LLM | 每檔有論點，risk-guard 能攔下已知地雷股 | ✅ 地雷 recall 100%、誤否決 0%，40/40 檔有論點（[結果](docs/phase4-results.md)） |
 | P5 | 雲端上線 | 連續 20 交易日無人工介入，月成本 < US$5 | |
 
 ---

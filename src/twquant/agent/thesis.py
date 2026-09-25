@@ -23,6 +23,9 @@ SYSTEM = f"""你是台股投資組合的風險審查員。量化模型已選出�
 
 嚴格規則：
 - 只能根據輸入 JSON 中的資料判斷。不得使用你對這家公司的任何記憶或外部知識。
+- 論點用一般投資人看得懂的中文，不要寫變數名稱、模型分數或排名數字。
+- 論點中的每個數字都必須原樣出自輸入（factors、重大訊息或新聞標題），不得自行推算或換算；
+  引用新聞或重大訊息時註明「據新聞」或「據公告」。
 - 你沒有選股權，不能建議其他股票，也不能調整權重。
 - 只有在證據顯示下列重大負面事件時才否決：{"、".join(VETO_CATEGORIES)}。
   例如：會計師出具保留或無法表示意見、財報無法如期公告、聲請重整或破產、跳票或退票、
@@ -49,6 +52,7 @@ class Review:
     provider: str = ""
     model: str = ""
     notes: list[str] = field(default_factory=list)
+    ungrounded_numbers: list[str] = field(default_factory=list)
 
 
 def validate(d: dict) -> None:
@@ -85,6 +89,23 @@ def evidence_matches(ev: str, sources: list[str]) -> bool:
     return False
 
 
+_NUM = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def ungrounded(texts: list[str], ctx: dict) -> list[str]:
+    """論點中出現、但在輸入任何地方都找不到的數字（可能是模型捏造或自行換算）。"""
+    src = json.dumps(ctx, ensure_ascii=False).replace(",", "")
+    out = []
+    for t in texts:
+        for n in _NUM.findall(t):
+            n2 = n.replace(",", "")
+            if len(n2.replace(".", "")) < 2:      # 個位數（例如「6 個月」「第 3 名」）不檢查
+                continue
+            if n2 not in src and n2.rstrip("0").rstrip(".") not in src:
+                out.append(n)
+    return sorted(set(out))
+
+
 def build_messages(ctx: dict) -> list[dict]:
     return [{"role": "system", "content": SYSTEM},
             {"role": "user", "content": json.dumps(ctx, ensure_ascii=False, default=str)}]
@@ -97,6 +118,9 @@ def review(ctx: dict, chain: list | None = None, session=None) -> Review:
     r = Review(str(ctx["stock_id"]), d["thesis"][:5], list(d.get("risks") or []), d["veto"],
                d["veto_category"] if d["veto"] else None, list(d.get("evidence") or []),
                d["confidence"], c.provider, c.model)
+    r.ungrounded_numbers = ungrounded(r.thesis + r.risks, ctx)
+    if r.ungrounded_numbers:
+        r.notes.append(f"論點中的數字在輸入資料裡找不到（需人工查證）：{'、'.join(r.ungrounded_numbers)}")
     if str(d["stock_id"]) != r.stock_id:
         r.notes.append(f"模型回傳的 stock_id（{d['stock_id']}）與輸入不符，已以輸入為準")
     if r.veto:
