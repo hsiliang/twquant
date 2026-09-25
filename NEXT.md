@@ -13,7 +13,11 @@ Phase 2 兩軌回測完成、每日更新改寫完成（2026-09-25）：
 ```bash
 cd ~/Documents/VS\ code\ project/Claude/Finance
 
-# 每個交易日 21:30 後（融資融券約 21:00 公布）—— 約 2 分鐘，不佔 FinMind 額度
+# 每日／季度更新已由 GitHub Actions 自動執行（見 docs/cloud-setup.md），本機只需取回最新資料：
+uv run python scripts/sync_lake.py pull
+gh run list --limit 5                          # 看最近幾次雲端執行結果
+
+# 手動執行（雲端排程暫停時才用；不要與雲端同時寫入）
 uv run python scripts/daily_update.py
 
 # 每季財報期限隔天：4/1、5/16、8/15、11/15；金融業再於 6/2、9/1、12/1 —— 約 5 小時，可續傳
@@ -77,7 +81,7 @@ Ctrl-C 現在也會真的停止整個回補。回歸測試：`tests/test_ingest_
 | 2 | **Phase 2 短線動能軌**：月營收動能＋趨勢濾網＋波動度控管 | ✅ 2026-09-25（[結果](docs/phase2-momentum-results.md)） |
 | 4 | **Phase 3 檢討項目**：週轉率（價值 155%、動能 256%，成本合計約 2.2%/年）、2018–2022 兩軌同時失效、空頭濾網與 20% 現金的實際貢獻、動能軌換股時點敏感度、價值軌對產業分類的敏感度 | Phase 3 |
 | 3 | **每日更新改寫**：TWSE 全市場單日端點，約 30 requests／2 分鐘；對 FinMind 同日資料逐欄比對 0 不一致；季度財報仍用 FinMind 逐股 | ✅ 2026-09-25 |
-| 5 | **雲端排程**：GitHub Actions（每日 21:40、每季 3 晚）＋ R2 存資料湖；私人 repo 已建立、TWSE 對 GitHub 機器可連線（實測）；**待設定 R2 與 secrets**（[docs/cloud-setup.md](docs/cloud-setup.md)） | 🔄 待設定 R2 |
+| 5 | **雲端排程**：GitHub Actions（每日 21:40、每季 3 晚）＋ R2 存資料湖；每日 21:40 GitHub Actions 自動執行，資料湖在 R2；實測整段約 2.5 分鐘（[docs/cloud-setup.md](docs/cloud-setup.md)）。季度 workflow 尚未實跑，首次排程 11/15 | ✅ 2026-09-25 |
 
 ## 2026-09-25 發現：股票屬性取決於 API 順序
 
