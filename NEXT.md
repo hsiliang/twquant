@@ -1,22 +1,14 @@
 # 接續指令
 
-> 每次回來先看這裡。最後更新：2026-09-24
+> 每次回來先看這裡。最後更新：2026-09-25
 
 ## 下一步
 
+Phase 1 已驗收通過（2026-09-25）。先補齊股價到最新交易日，再處理下方「Phase 1 收尾待辦」，然後進入 Phase 2（規則基準線）。
+
 ```bash
 cd ~/Documents/VS\ code\ project/Claude/Finance
-
-# 1) Stage 2 回補 —— 剩 5 個資料集約 5,771 requests，約 10.5 小時
-#    （--plan 的 20.6 小時未扣除已完成的 checkpoint）
-#    可 Ctrl-C 中斷，重跑本指令即續傳
-uv run python scripts/backfill.py --stage 2
-
-# 2) 重建 Point-in-Time Universe
-uv run python scripts/build_universe.py
-
-# 3) Phase 1 驗收（error 級檢查須全過）
-uv run python scripts/check_quality.py
+uv run python scripts/daily_update.py      # 股價目前只到 2026-09-18
 ```
 
 環境有問題時先跑：`uv run python scripts/doctor.py`
@@ -27,14 +19,12 @@ uv run python scripts/check_quality.py
 |---|---|
 | 專案骨架 + 合成測試（6 項斷言） | ✅ |
 | FinMind client / 資料湖 / PIT Universe / 品質檢查 | ✅ |
-| Stage 1 回補（股價 1,730 檔） | ✅ |
-| Stage 2 回補：income / balance / cash_flow / dividend | ✅ 1,259 檔 |
-| Stage 2 回補：inst_investors 524/1259、margin / shareholding / per / month_revenue 0 | ⏳ 待續跑 |
-| Phase 1 驗收 | ⏳ |
+| Stage 1 回補（股價 1,730 檔，至 2026-09-18） | ✅ |
+| Stage 2 回補（1,259 檔 × 9 資料集，至 2026-09-24） | ✅ 2026-09-25 06:08 |
+| PIT Universe 重建（3,846 交易日，合格 28.2%） | ✅ |
+| Phase 1 驗收（`check_quality.py` 17 項全 PASS） | ✅ 2026-09-25 |
 
-驗收目前卡在兩項，都靠上面的指令解決：
-- `prerequisite.datasets` — 尚缺 inst_investors / margin / shareholding（Stage 2）
-- `warmup.sufficient` — 需 Stage 1 以延長後的區間跑完
+抽查：2015-06-30 合格 240 檔，其中 26 檔日後下市（含日月光 2311、矽品 2325）。
 
 ## 2026-09-19 事故與修正
 
