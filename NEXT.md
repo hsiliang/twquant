@@ -4,11 +4,13 @@
 
 ## 下一步
 
-Phase 1 已驗收通過（2026-09-25）。先補齊股價到最新交易日，再處理下方「Phase 1 收尾待辦」，然後進入 Phase 2（規則基準線）。
+Phase 2 價值軌回測完成（2026-09-25），結果見 [docs/phase2-value-results.md](docs/phase2-value-results.md)。
+名目通過（Sharpe 0.85、MDD −22%），但輸給加權報酬指數（Sharpe 1.09、年化 19%）。下一步：待辦 #2 動能軌。
 
 ```bash
 cd ~/Documents/VS\ code\ project/Claude/Finance
-uv run python scripts/daily_update.py      # 股價目前只到 2026-09-18
+uv run python scripts/backtest_value.py    # 重跑價值軌回測（約 1 分鐘）
+uv run python scripts/backfill.py --stage 3   # 除權息／減資資料（新增曾合格股票時）
 ```
 
 環境有問題時先跑：`uv run python scripts/doctor.py`
@@ -53,10 +55,16 @@ Ctrl-C 現在也會真的停止整個回補。回歸測試：`tests/test_ingest_
 3. ✅ 公告延遲：`src/twquant/features/pit.py` 是基本面唯一入口（`pit.load` / `asof_attach`），
    財報 +45 / 年報 +90 / 金融業季報 +62 / 月營收 +10 / 股利用 AnnouncementDate。
 
-## 進入 Phase 2 前必須處理
+## 待辦清單
 
-- **`daily_update.py` 不可行**：逐股 × 10 資料集 = 每天約 12,590 requests（免費額度約 23 小時）。
-  日更應改走 TWSE OpenAPI 的「全市場單日」端點（每資料集每天 1 request），FinMind 只留給歷史回補。
-  目前補股價暫用一次性腳本（只抓現存上市股、只抓 price）。
-- 金融業 62 天是保守假設，未逐條查證法規；若影響價值軌金融股訊號時效再查。
-- FinMind 只保留財報最新版，重編前的舊值不可得 —— 這塊前視偏差無法消除，只能記錄。
+| # | 項目 | 時機 |
+|---|---|---|
+| 1 | **Phase 2 中長線價值軌**：規則基準 + 自建回測引擎 | ✅ 2026-09-25（[結果](docs/phase2-value-results.md)） |
+| 2 | **Phase 2 短線動能軌**：沿用同一回測引擎；並檢驗「價值＋動能」能否改善 2018–2022 | ⏭ 下一步 |
+| 4 | **Phase 3 檢討項目**：價值軌年週轉 157%（成本 1.68%/年）的來源、空頭濾網與 20% 現金的實際貢獻 | Phase 3 |
+| 3 | **每日更新改寫**：`daily_update.py` 逐股 × 10 資料集 ≈ 每天 12,590 requests（免費額度約 23 小時），不可行。改走 TWSE OpenAPI「全市場單日」端點（每資料集每天 1 request），FinMind 只留給歷史回補 | 回測有結果後 |
+
+## 已知限制（記錄，不處理）
+
+- 金融業季報 62 天是保守假設，未逐條查證法規；若影響價值軌金融股訊號時效再查。
+- FinMind 只保留財報最新版，重編前的舊值不可得 —— 這塊前視偏差無法消除。

@@ -77,6 +77,30 @@ datasets_stage2:
     announce_lag_days: 0
     announce_date_column: "AnnouncementDate"   # date 是除權息相關日，比公告日晚（中位數 23 天）
 
+# Stage 3：除權息／減資／面額變更 —— 回測的「還原股價」由此自行計算
+#   TaiwanStockPriceAdj（官方還原價）需付費；以下皆免費層可用（2026-09-25 實測）。
+#   只對「曾經合格」的股票抓（實測 723 檔），約 1,446 requests ≈ 2.6 小時。
+datasets_stage3:
+  dividend_result:
+    dataset: "TaiwanStockDividendResult"      # 除權息前後參考價（含現金＋股票股利）
+    available_from: "2011-01-01"
+  capital_reduction:
+    dataset: "TaiwanStockCapitalReductionReferencePrice"   # 減資恢復買賣參考價
+    available_from: "2011-01-01"
+
+# 全市場一次抓完（不接受 data_id）
+datasets_market_once:
+  par_value_change:
+    dataset: "TaiwanStockParValueChange"      # 面額變更（實測 16 筆）
+  split_price:
+    dataset: "TaiwanStockSplitPrice"          # 分割／面額變更參考價（實測 35 筆）
+  taiex:
+    dataset: "TaiwanStockPrice"               # 加權指數（大盤濾網）
+    data_id: "TAIEX"
+  taiex_total_return:
+    dataset: "TaiwanStockTotalReturnIndex"    # 加權報酬指數（含息）—— 回測基準
+    data_id: "TAIEX"
+
 # 免費層擋住、需另尋來源者
 blocked_on_free_tier:
   holding_shares_per:

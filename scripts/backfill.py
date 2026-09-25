@@ -25,7 +25,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--start")
     ap.add_argument("--end")
-    ap.add_argument("--stage", type=int, choices=[1, 2])
+    ap.add_argument("--stage", type=int, choices=[1, 2, 3])
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--plan", action="store_true", help="只估算 request 數與時間，不呼叫 API")
     ap.add_argument("--force", action="store_true",
@@ -42,6 +42,7 @@ def main() -> int:
         from twquant.settings import CHECKPOINT_DIR
         stages = (["datasets_stage1"] if a.stage == 1 else
                   ["datasets_stage2"] if a.stage == 2 else
+                  ["datasets_stage3"] if a.stage == 3 else
                   ["datasets_stage1", "datasets_stage2"])
         names = [n for st in stages for n in datasets_config()[st]
                  if not a.only or n in a.only]
@@ -89,6 +90,22 @@ def main() -> int:
         if not a.plan:
             print("  ", ingest.ingest_by_stock(
                 c, ids, start, end, stage="datasets_stage2", only=a.only))
+
+    # ── Stage 3：除權息／減資（回測還原股價用），只對曾經合格的股票
+    if a.stage == 3:
+        if not exists("pit_universe"):
+            print("\n【Stage 3】尚無 pit_universe，請先執行 build_universe.py。")
+            return 1
+        ids = pit_universe.all_stock_ids_ever()
+        n_ds = len(a.only) if a.only else len(datasets_config()["datasets_stage3"])
+        n_once = len(datasets_config()["datasets_market_once"])
+        total = len(ids) * n_ds + n_once
+        print(f"\n【Stage 3】曾經合格 {len(ids):,} 檔 × {n_ds} 資料集 + 全市場 {n_once} 表"
+              f" = {total:,} requests ≈ {total/rph:.1f} 小時")
+        if not a.plan:
+            print("  ", ingest.ingest_market_once(c, start, end))
+            print("  ", ingest.ingest_by_stock(
+                c, ids, start, end, stage="datasets_stage3", only=a.only))
 
     if a.plan:
         print("\n（--plan 模式，未呼叫 API）")

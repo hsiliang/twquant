@@ -66,6 +66,18 @@ def ingest_once(client: FinMindClient) -> dict[str, int]:
     return out
 
 
+def ingest_market_once(client: FinMindClient, start: str, end: str) -> dict[str, int]:
+    """全市場一次帶回的資料表（不接受 data_id 或只查單一指數）；每次重抓整段覆蓋。"""
+    ensure_dirs()
+    out: dict[str, int] = {}
+    for name, spec in datasets_config()["datasets_market_once"].items():
+        df = client.get(spec["dataset"], data_id=spec.get("data_id"), start_date=start, end_date=end)
+        write_flat(name, df)
+        out[name] = len(df)
+        log.info("%s: %d 列", name, len(df))
+    return out
+
+
 def ingest_by_stock(
     client: FinMindClient,
     stock_ids: list[str],

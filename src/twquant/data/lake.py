@@ -38,6 +38,12 @@ PRIMARY_KEYS: dict[str, list[str]] = {
     "twse_delisted": ["stock_id", "date"],
     "disposition": ["stock_id", "date"],
     "pit_universe": ["date", "stock_id"],
+    "dividend_result": ["date", "stock_id"],
+    "capital_reduction": ["date", "stock_id"],
+    "par_value_change": ["date", "stock_id"],
+    "split_price": ["date", "stock_id"],
+    "taiex": ["date", "stock_id"],
+    "taiex_total_return": ["date", "stock_id"],
 }
 
 
