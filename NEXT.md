@@ -9,7 +9,7 @@
   —— 理由見 [docs/small-account.md](docs/small-account.md)；舊的千萬帳本已封存（R2 `ledger/archive/`）
 - 外部資源評估與採納決定：[docs/external-sources.md](docs/external-sources.md)
 - 研究假說符合條件時**自動採用**（[研究守則](docs/research-protocol.md)），不需使用者核准
-- 主動通知（Email／LINE）已完成，**待使用者設定帳號**：[docs/notify-setup.md](docs/notify-setup.md)
+- 主動通知：**Email 已設定並測試成功**（2026-09-26）；LINE 可選（[docs/notify-setup.md](docs/notify-setup.md)）
 - 新帳本於 9/28（週一）晚間排程開帳，9/29 開盤第一次成交
 
 ```bash
@@ -91,7 +91,9 @@ Ctrl-C 現在也會真的停止整個回補。回歸測試：`tests/test_ingest_
 | 4 | **Phase 3**：LightGBM ＋ walk-forward；未通過、回退規則策略；附帶檢討換股時點、週轉來源、2018–22 | ✅ 2026-09-25（[結果](docs/phase3-results.md)） |
 | 7 | **Phase 4 敘事層**：確定性風控＋免費 LLM 論點與否決；地雷 recall 100%／誤否決 0% | ✅ 2026-09-26（[結果](docs/phase4-results.md)） |
 | 8 | **價值軌審查晚一天**：以 TWSE 開休市日曆在月底當天判斷最後交易日 | ✅ 2026-09-26 |
-| 11 | **小資金配置＋主動通知＋自動採用**：10 萬＋每月 5,000、70/30、Email／LINE | 🔄 待設定通知帳號 |
+| 11 | **小資金配置＋主動通知＋自動採用**：10 萬＋每月 5,000、70/30、Email 通知 | ✅ 2026-09-26 |
+| 12 | **Phase 5 最終驗收**：連續 20 個排程交易日（預計 2026-10-28） | ⏳ 自動累積中 |
+| 13 | **真錢小額試單**（若決定進行）：開零股帳戶、手動照模擬帳本下單、每月比對差距 | 2026-11 起，使用者決定 |
 | 10 | **每季研究報告**：凍結後追蹤、帳本 vs 回測、研究假說、LightGBM 重跑、LLM 地雷測試＋事後檢查；只報告不自動套用（[守則](docs/research-protocol.md)） | ✅ 每季 1/5、4/5、7/5、10/5 |
 | 9 | **Phase 5 Paper Trading**：帳本（重播＝回測）、健康檢查、成本量測 | 🔄 累積 20 交易日中 |
 | 6 | **研究假說**：H1 拿掉低負債、H2 緩衝放寬到 60 —— 已登記於 [研究守則](docs/research-protocol.md)，由每季研究報告以新樣本外檢驗（≥ 24 個月才做結論） | 自動追蹤中 |
