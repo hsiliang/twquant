@@ -19,8 +19,9 @@ Cloudflare R2（資料湖 ~350 MB，免費額度 10 GB、下載流量不收費�
 | 成本 | $0（每日約 5 分鐘 × 22 天 ≈ 110 分鐘/月） | $0 |
 | 機器位置 | 美國 | 可選 asia-east1（台灣） |
 
-唯一的風險是 **TWSE 可能擋海外 IP**。每日 workflow 第一步就是連線檢查，若被擋會明確報錯；
-屆時再把同一套腳本搬到 Cloud Run asia-east1（腳本不需修改，只換觸發方式）。
+唯一的風險是 **TWSE 可能擋海外 IP**。**2026-09-25 實測：GitHub 美國機器對 www.twse.com.tw 與
+openapi.twse.com.tw 皆回傳 HTTP 200 與正常資料**（run 36139527755）。每日 workflow 第一步仍保留連線檢查，
+若日後被擋會明確報錯；屆時再把同一套腳本搬到 Cloud Run asia-east1（腳本不需修改，只換觸發方式）。
 
 ## 一次性設定
 
@@ -44,9 +45,9 @@ uv run python scripts/sync_lake.py push
 
 ### 3. GitHub repo 與 secrets
 
+私人 repo 已建立：<https://github.com/hsiliang/twquant>（2026-09-25）。
+
 ```bash
-# 建立私人 repo 並推上去（只推程式碼；.env 與 data/ 已被 .gitignore 排除，CI 另有守衛）
-gh repo create twquant --private --source=. --push
 
 # 把 .env 裡的五個值設成 GitHub secrets（不會印出內容）
 gh secret set -f .env

@@ -77,7 +77,7 @@ Ctrl-C 現在也會真的停止整個回補。回歸測試：`tests/test_ingest_
 | 2 | **Phase 2 短線動能軌**：月營收動能＋趨勢濾網＋波動度控管 | ✅ 2026-09-25（[結果](docs/phase2-momentum-results.md)） |
 | 4 | **Phase 3 檢討項目**：週轉率（價值 155%、動能 256%，成本合計約 2.2%/年）、2018–2022 兩軌同時失效、空頭濾網與 20% 現金的實際貢獻、動能軌換股時點敏感度、價值軌對產業分類的敏感度 | Phase 3 |
 | 3 | **每日更新改寫**：TWSE 全市場單日端點，約 30 requests／2 分鐘；對 FinMind 同日資料逐欄比對 0 不一致；季度財報仍用 FinMind 逐股 | ✅ 2026-09-25 |
-| 5 | **雲端排程**：GitHub Actions（每日 21:40、每季 3 晚）＋ R2 存資料湖；程式與 workflow 已完成，待一次性設定（[docs/cloud-setup.md](docs/cloud-setup.md)） | 🔄 待設定帳號 |
+| 5 | **雲端排程**：GitHub Actions（每日 21:40、每季 3 晚）＋ R2 存資料湖；私人 repo 已建立、TWSE 對 GitHub 機器可連線（實測）；**待設定 R2 與 secrets**（[docs/cloud-setup.md](docs/cloud-setup.md)） | 🔄 待設定 R2 |
 
 ## 2026-09-25 發現：股票屬性取決於 API 順序
 
