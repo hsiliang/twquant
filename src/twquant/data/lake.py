@@ -35,6 +35,7 @@ PRIMARY_KEYS: dict[str, list[str]] = {
     "stock_info": ["stock_id"],
     "stock_info_with_warrant": ["stock_id"],
     "delisting": ["stock_id"],
+    "twse_delisted": ["stock_id", "date"],
     "disposition": ["stock_id", "date"],
     "pit_universe": ["date", "stock_id"],
 }

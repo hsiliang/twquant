@@ -51,25 +51,31 @@ datasets_stage2:
     dataset: "TaiwanStockMonthRevenue"
     available_from: "2011-01-01"
     announce_lag_days: 10               # 次月 10 日前公告
+    # ⚠ date 是「營收月份的次月 1 日」（8 月營收 → 2026-09-01），lag 從這天起算 → 9/11（多保守 1 天）
+    # create_time 不可用：它是 FinMind 寫入時間，2011 年資料的 create_time 晚了 5,400 天
   income_statement:
     dataset: "TaiwanStockFinancialStatements"
     available_from: "2011-03-31"
-    announce_lag_days: 45
-    annual_announce_lag_days: 90
+    announce_lag_days: 45               # date = 期末日；+45 = 5/15、8/14、11/14 法定期限
+    annual_announce_lag_days: 90        # 12-31 + 90 = 隔年 3/31
+    financial_announce_lag_days: 62     # 金融保險業半年報期限 8/31（6/30 + 62）；Q1/Q3 同樣套用，保守假設
   balance_sheet:
     dataset: "TaiwanStockBalanceSheet"
     available_from: "2012-12-31"        # ⚠ 實測起點，比損益表晚近兩年
     announce_lag_days: 45
     annual_announce_lag_days: 90
+    financial_announce_lag_days: 62
   cash_flow:
     dataset: "TaiwanStockCashFlowsStatement"
     available_from: "2012-03-31"        # ⚠ 實測起點
     announce_lag_days: 45
     annual_announce_lag_days: 90
+    financial_announce_lag_days: 62
   dividend:
     dataset: "TaiwanStockDividend"
     available_from: "2011-07-05"
     announce_lag_days: 0
+    announce_date_column: "AnnouncementDate"   # date 是除權息相關日，比公告日晚（中位數 23 天）
 
 # 免費層擋住、需另尋來源者
 blocked_on_free_tier:

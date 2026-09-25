@@ -63,6 +63,9 @@ jobs:
       - name: 額度用盡回歸測試
         run: uv run python tests/test_ingest_quota.py
 
+      - name: 公告延遲（前視偏差）測試
+        run: uv run python tests/test_features_pit.py
+
       - name: 設定檔完整性
         run: |
           uv run python -c "

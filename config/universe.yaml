@@ -35,7 +35,10 @@ backfill:
 universe_filter:
   market: ["twse"]                  # 僅上市；排除 tpex(上櫃) / emerging(興櫃)
   exclude_types: ["ETF", "ETN"]     # 個股策略，ETF 另案處理
-  min_market_cap: 10_000_000_000    # 市值 > 100 億
+  min_market_cap: 10_000_000_000    # 市值 > 100 億（close × NumberOfSharesIssued，發行股數 ASOF 取最近值）
+  # 取不到發行股數者（實測 71 檔、合格檔次 1.2%，其中 32 檔已下市）
+  #   "flag" 納入（預設）；"exclude" 排除 —— 理由同 unresolved_market_policy
+  unknown_market_cap_policy: "flag"
   min_avg_turnover_20d: 50_000_000  # 20 日均成交金額 > 5,000 萬
   min_trading_days: 500             # 上市滿 500 個「交易日」（≈2 年）。
                                     # 用交易日而非日曆日，是因為它直接對應特徵可用性：
@@ -51,10 +54,13 @@ universe_filter:
   # ⚠ 真正與價格有關的限制是「一張 = 1,000 股」對小資金帳戶的部位控制問題
   #   （100 萬資金買一張台積電就吃掉 246%），但那屬於部位配置層，
   #   取決於帳戶規模，不該寫死在宇宙篩選裡。見 portfolio_constraints.lot_affordability。
-  # 已下市且無法確認上市/上櫃者的處理政策（實測佔 1.97%）
-  #   "flag"    納入（預設）—— 等於多算了一些後來倒掉的公司，偏誤朝悲觀方向走
-  #   "exclude" 排除 —— 會重新引入輕微倖存者偏差，讓回測偏樂觀
-  # 對低風險策略而言，寧可偏悲觀也不要偏樂觀，故採 flag。
+  # 已下市股的市場別由 TWSE 終止上市清單判定（src/twquant/data/twse.py）。
+  # 2026-09-25 實測：原先 1.97% 的「未解析」共 57 檔，全數不在清單上 = 100% 上櫃股，
+  # 其中 32 檔曾被判為合格。當初選 flag 的前提「市場別未知、偏誤朝悲觀」並不成立 ——
+  # 實際是把範圍外的上櫃股混進回測。接上清單後未解析應為 0。
+  # 以下政策只作用於清單涵蓋期（2001 起）之前下市、或清單抓取失敗的情況：
+  #   "flag"    納入 —— 偏誤朝悲觀方向走
+  #   "exclude" 排除 —— 會重新引入輕微倖存者偏差
   unresolved_market_policy: "flag"
 
   exclude_flags:

@@ -21,6 +21,8 @@ from twquant.data import lake, pit_universe, quality
 DELISTED = "9999"   # 2016-06-30 下市
 SURVIVOR = "2330"
 SMALL = "8888"      # 成交量太低，應被流動性條件排除
+TINYCAP = "7777"    # 成交額夠，但市值 < 100 億，應被市值條件排除
+OTC_DELISTED = "6666"  # 已下市上櫃股（不在 TWSE 終止上市清單）→ 應被市場別條件排除
 
 
 def _make_price(days: pd.DatetimeIndex) -> pd.DataFrame:
@@ -30,6 +32,8 @@ def _make_price(days: pd.DatetimeIndex) -> pd.DataFrame:
         (SURVIVOR, 2.0e10, None),
         (DELISTED, 8.0e8, "2016-06-30"),
         (SMALL, 1.0e6, None),
+        (TINYCAP, 8.0e8, None),
+        (OTC_DELISTED, 8.0e8, "2016-09-30"),
     ):
         px = 100.0
         for d in days:
@@ -68,7 +72,21 @@ def main() -> int:
     ]))
     lake.write_flat("delisting", pd.DataFrame([
         {"stock_id": DELISTED, "stock_name": "已下市公司", "date": "2016-06-30", "type": "twse"},
+        {"stock_id": OTC_DELISTED, "stock_name": "已下櫃公司", "date": "2016-09-30"},
     ]))
+    lake.write_flat("twse_delisted", pd.DataFrame([
+        {"stock_id": DELISTED, "stock_name": "已下市公司", "date": "2016-06-30"},
+    ]))
+
+    # 發行股數：SURVIVOR 10 億股（市值約 1,000 億）、TINYCAP 1,000 萬股（約 10 億）。
+    # DELISTED 刻意沒有 —— 市值未知時依 flag 政策應保留，否則會剔除已下市股、重新引入倖存者偏差。
+    # 每月只給一筆，順便驗證 ASOF join 會把發行股數沿用到之後的交易日。
+    sh = price[price["stock_id"].isin([SURVIVOR, TINYCAP])].groupby(["stock_id", "_y", "_m"]).head(1)
+    sh = sh[["date", "stock_id"]].assign(
+        NumberOfSharesIssued=lambda d: d["stock_id"].map({SURVIVOR: 1e9, TINYCAP: 1e7}))
+    sh["_y"] = sh["date"].str[:4].astype(int)
+    for y, part in sh.groupby("_y"):
+        lake.write_partition("shareholding", part.drop(columns=["_y"]), int(y))
 
     uni = pit_universe.build()
     fails: list[str] = []
@@ -107,6 +125,27 @@ def main() -> int:
     if not sc.passed:
         fails.append(f"survivorship 檢查未通過：{sc.detail}")
 
+    # ── 斷言 7：市值不足者應被排除，且排除原因記錄為 market_cap
+    tiny = uni[uni["stock_id"] == TINYCAP]
+    if tiny["eligible"].any():
+        fails.append(f"市值不足的股票未被排除（{int(tiny['eligible'].sum())} 天合格）")
+    if not tiny["fail_reasons"].str.contains("market_cap").any():
+        fails.append("市值不足的股票未記錄 market_cap 排除原因")
+
+    # ── 斷言 8：ASOF 沿用發行股數；已下市且市值未知者依 flag 政策保留
+    surv = uni[(uni["stock_id"] == SURVIVOR) & (uni["trading_days_listed"] >= 500)]
+    if not surv["market_cap_known"].all():
+        fails.append("SURVIVOR 有交易日取不到市值，ASOF join 未沿用發行股數")
+    if before["market_cap_known"].any():
+        fails.append("DELISTED 不應有市值（測試資料設計錯誤）")
+
+    # ── 斷言 9：已下市股市場別由 TWSE 終止上市清單判定
+    if not (before["market"] == "twse").all():
+        fails.append("在 TWSE 終止上市清單上的下市股未判為 twse")
+    otc = uni[uni["stock_id"] == OTC_DELISTED]
+    if not (otc["market"] == "tpex").all() or otc["eligible"].any():
+        fails.append(f"已下市上櫃股未判為 tpex 或未被排除（合格 {int(otc['eligible'].sum())} 天）")
+
     n_days = uni["date"].nunique()
     print(f"宇宙規模：{len(uni):,} 檔次 / {n_days} 交易日")
     print(
@@ -120,7 +159,7 @@ def main() -> int:
         for f in fails:
             print(f"  FAIL  {f}")
         return 1
-    print("全部 6 項斷言通過 —— PIT universe 與倖存者偏差機制正常運作。")
+    print("全部 9 項斷言通過 —— PIT universe 與倖存者偏差機制正常運作。")
     return 0
 
 

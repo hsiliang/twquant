@@ -203,9 +203,26 @@ def check_universe() -> list[Check]:
     return [
         Check("universe.size", True, f"共 {int(total):,} 檔次，合格 {int(df['n_elig'].sum()):,}", "info"),
         Check("universe.unresolved_market", pct < 5,
-              f"市場別未解析 {pct:.2f}%。<5% 可安全設為 exclude；否則需接 TWSE 官方逐日清單補齊。",
+              f"市場別未解析 {pct:.2f}%（已下市股由 TWSE 終止上市清單判定；>0 代表清單缺漏或未更新）",
               "warn"),
+        *_check_market_cap_known(),
     ]
+
+
+def _check_market_cap_known() -> list[Check]:
+    try:
+        r = lake.query("""
+            SELECT count(*) FILTER (WHERE eligible) n_elig,
+                   count(*) FILTER (WHERE eligible AND NOT market_cap_known) n_unknown
+            FROM {pit_universe}
+        """).iloc[0]
+    except Exception:
+        return [Check("universe.market_cap", False,
+                      "pit_universe 缺 market_cap 欄位，請重跑 scripts/build_universe.py", "warn")]
+    pct = 100 * r["n_unknown"] / max(r["n_elig"], 1)
+    return [Check("universe.market_cap", pct < 5,
+                  f"合格檔次中市值未知 {pct:.2f}%（缺 shareholding 發行股數，依 "
+                  "unknown_market_cap_policy 處理）", "warn")]
 
 
 # Phase 1 驗收必須存在的資料集 —— 沒有資料不算通過，

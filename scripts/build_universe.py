@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from twquant.data import pit_universe
+from twquant.data import lake, pit_universe, twse
 
 
 def main() -> int:
@@ -21,6 +21,14 @@ def main() -> int:
     ap.add_argument("--policy", choices=["flag", "exclude"], default="flag")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+    # 已下市股的市場別來源（TWSE 官方，1 個 request，不佔 FinMind 額度）；每次重建都刷新
+    try:
+        print(f"TWSE 終止上市清單：{twse.ingest_delisted()} 筆")
+    except Exception as e:
+        if not lake.exists("twse_delisted"):
+            raise
+        print(f"⚠ TWSE 終止上市清單更新失敗，沿用舊檔：{e}")
 
     df = pit_universe.build(unresolved_policy=a.policy)
     latest = df["date"].max()

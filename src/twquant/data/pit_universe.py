@@ -19,7 +19,7 @@ import logging
 import pandas as pd
 
 from ..settings import datasets_config, universe_config
-from . import lake
+from . import lake, twse
 
 log = logging.getLogger(__name__)
 
@@ -46,22 +46,32 @@ def _market_map() -> pd.DataFrame:
         frames.append(out)
 
     # 已實測：TaiwanStockDelisting 只有 date / stock_id / stock_name 三欄，
-    # 沒有 type（市場別），所以它只能補「這檔股票存在過」，不能補市場別。
+    # 沒有 type（市場別），所以市場別改由 TWSE 終止上市清單判定：
+    #   在清單上 → twse；不在清單且下市日在清單涵蓋期內 → tpex（上櫃）。
+    # 實測兩表共同的 262 檔下市日期完全一致，代號比對可靠。
+    # 清單不存在、或下市早於清單涵蓋期者，市場別維持 NA，交由 unresolved 政策處理。
     delist = lake.read("delisting")
     if not delist.empty:
         cols = {c.lower(): c for c in delist.columns}
         if "stock_id" in cols:
             out = pd.DataFrame({"stock_id": delist[cols["stock_id"]].astype(str)})
-            out["market"] = pd.NA          # 市場別未知，交由 unresolved 政策處理
+            out["market"] = pd.NA
             out["industry"] = pd.NA
             out["market_source"] = "delisting"
+            tw = lake.read("twse_delisted")
+            if not tw.empty and "date" in cols:
+                on_twse = out["stock_id"].isin(set(tw["stock_id"].astype(str)))
+                covered = delist[cols["date"]].astype(str).values >= twse.COVERAGE_START
+                out.loc[on_twse, "market"] = "twse"
+                out.loc[~on_twse & covered, "market"] = "tpex"
+                out.loc[on_twse | covered, "market_source"] = "twse_delisted"
             frames.append(out)
 
     if not frames:
         return pd.DataFrame(columns=["stock_id", "market", "industry", "market_source"])
     m = pd.concat(frames, ignore_index=True)
     # 優先序：info > warrant > delisting
-    order = {"info": 0, "warrant": 1, "delisting": 2}
+    order = {"info": 0, "warrant": 1, "twse_delisted": 2, "delisting": 3}
     m["_o"] = m["market_source"].map(order).fillna(9)
     return m.sort_values("_o").drop_duplicates("stock_id", keep="first").drop(columns="_o")
 
@@ -87,6 +97,27 @@ def _disposition_flags() -> pd.DataFrame:
         for d in rng:
             rows.append({"stock_id": str(r[sid]), "date": d.strftime("%Y-%m-%d")})
     return pd.DataFrame(rows).drop_duplicates()
+
+
+def _market_cap() -> pd.DataFrame:
+    """每日市值 = close × NumberOfSharesIssued（TaiwanStockShareholding）。
+
+    發行股數以 ASOF join 取「當日或之前最近一筆」：實測合格檔次中 1.35% 當日無
+    shareholding 紀錄（多為零星缺日），往前沿用最近值即可；發行股數只在增減資時變動。
+    仍取不到者（實測 71 檔、合格檔次 1.2%，其中 32 檔已下市）market_cap 為 NA，
+    交由 unknown_market_cap_policy 決定。
+    """
+    if not lake.exists("shareholding"):
+        return pd.DataFrame(columns=["stock_id", "date", "market_cap"])
+    df = lake.query("""
+        WITH p AS (SELECT stock_id, date::DATE AS d, close FROM {price_clean}),
+             s AS (SELECT stock_id, date::DATE AS d, NumberOfSharesIssued AS shares
+                   FROM {shareholding} WHERE NumberOfSharesIssued > 0)
+        SELECT p.stock_id, strftime(p.d, '%Y-%m-%d') AS date, p.close * s.shares AS market_cap
+        FROM p ASOF LEFT JOIN s ON p.stock_id = s.stock_id AND p.d >= s.d
+    """)
+    df["stock_id"] = df["stock_id"].astype(str)
+    return df
 
 
 def build(unresolved_policy: str | None = None) -> pd.DataFrame:
@@ -124,6 +155,10 @@ def build(unresolved_policy: str | None = None) -> pd.DataFrame:
     price = price.merge(mm, on="stock_id", how="left")
     price["market_source"] = price["market_source"].fillna("unresolved")
 
+    # ── 市值
+    price = price.merge(_market_cap(), on=["stock_id", "date"], how="left")
+    price["market_cap_known"] = price["market_cap"].notna()
+
     # ── 處置股
     disp = _disposition_flags()
     if not disp.empty:
@@ -144,12 +179,16 @@ def build(unresolved_policy: str | None = None) -> pd.DataFrame:
         "market": price["market"].isin(cfg["market"]) | (~price["market_known"]),
         "not_etf": ~price["industry"].fillna("").isin(cfg["exclude_types"]),
         "turnover": price["turnover_ma20"] >= cfg["min_avg_turnover_20d"],
+        "market_cap": price["market_cap"] >= cfg["min_market_cap"],
         "listed_days": price["trading_days_listed"] >= cfg["min_trading_days"],
         "has_volume": price["Trading_Volume"] > 0,
         "not_disposition": ~price["_disp"],
     }
     if unresolved_policy == "exclude":
         checks["market"] = price["market"].isin(cfg["market"])
+    # 市值未知：與市場別未解析同理，預設納入（偏悲觀）；exclude 會剔除 32 檔已下市股
+    if cfg.get("unknown_market_cap_policy", "flag") == "flag":
+        checks["market_cap"] = checks["market_cap"] | ~price["market_cap_known"]
 
     eligible = pd.Series(True, index=price.index)
     reasons = pd.Series("", index=price.index)
@@ -159,8 +198,8 @@ def build(unresolved_policy: str | None = None) -> pd.DataFrame:
         reasons = reasons.mask(~ok, reasons + name + ";")
 
     out = price[["date", "stock_id", "close", "Trading_money", "turnover_ma20",
-                 "trading_days_listed", "market", "market_known", "industry",
-                 "market_source"]].copy()
+                 "trading_days_listed", "market_cap", "market_cap_known",
+                 "market", "market_known", "industry", "market_source"]].copy()
     out["eligible"] = eligible.values
     out["fail_reasons"] = reasons.str.rstrip(";").values
 
