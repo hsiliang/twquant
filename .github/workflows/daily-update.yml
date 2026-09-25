@@ -40,10 +40,14 @@ jobs:
 
       - name: TWSE 連線檢查（GitHub 機器在海外，先確認沒被擋）
         run: |
-          code=$(curl -s -o /tmp/twse.json -w '%{http_code}' -A 'Mozilla/5.0' \
-            'https://www.twse.com.tw/rwd/zh/afterTrading/BWIBBU_d?date=20260924&selectType=ALL&response=json')
-          echo "HTTP $code"; head -c 200 /tmp/twse.json; echo
-          [ "$code" = "200" ] || { echo "::error::TWSE 無法連線（HTTP $code），可能封鎖海外 IP"; exit 1; }
+          fail=0
+          for u in 'https://www.twse.com.tw/rwd/zh/afterTrading/BWIBBU_d?date=20260924&selectType=ALL&response=json' \
+                   'https://openapi.twse.com.tw/v1/opendata/t187ap05_L'; do
+            code=$(curl -s -o /tmp/twse.json -w '%{http_code}' -A 'Mozilla/5.0' "$u")
+            echo "HTTP $code  $u"; head -c 150 /tmp/twse.json; echo
+            [ "$code" = "200" ] || { echo "::error::TWSE 無法連線（HTTP $code），可能封鎖海外 IP"; fail=1; }
+          done
+          exit $fail
 
       - name: 取回資料湖
         run: uv run python scripts/sync_lake.py pull
