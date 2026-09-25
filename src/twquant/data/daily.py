@@ -98,6 +98,10 @@ def update_daily(end: date, start: date | None = None, c: td.TwseClient | None =
                                               [_common(td.capital_reduction(c, ev_start, end))])
     out["month_revenue"] = _write_by_year("month_revenue", [_common(td.month_revenue(c))])
 
+    # Phase 5：開休市日曆（判斷月底最後交易日）
+    from . import calendar
+    out["holiday_schedule"] = calendar.update(c)
+
     # Phase 4 風控：TWSE 只提供當下快照，沒有歷史 → 每天存下來
     from ..agent import sources
     out["material_info"] = _write_by_year("material_info", [_common(sources.material_info(c))])

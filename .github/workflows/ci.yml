@@ -84,6 +84,9 @@ jobs:
       - name: 敘事層測試（規則、schema、備援、證據檢查、遞補）
         run: uv run python tests/test_agent.py
 
+      - name: Paper Trading 帳本測試（重播＝回測引擎）
+        run: uv run python tests/test_paper.py
+
       - name: 設定檔完整性
         run: |
           uv run python -c "

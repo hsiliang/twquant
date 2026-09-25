@@ -23,7 +23,7 @@ from .settings import DATA_DIR
 
 log = logging.getLogger(__name__)
 
-SYNC_DIRS = ("raw", "checkpoints")          # meta/（回測報告、日誌）不同步
+SYNC_DIRS = ("raw", "checkpoints", "ledger")  # meta/（回測報告、日誌）不同步；ledger = Paper Trading 帳本
 PREFIX = "lake/"
 SINGLE_PART_LIMIT = 4 * 1024**3             # 小於此大小一律單段上傳，確保 ETag = MD5
 WORKERS = 16                                # 平行傳輸：逐檔循序下載 363 MB 在 GitHub 機器上要 33 分鐘

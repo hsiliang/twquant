@@ -98,7 +98,7 @@ def main() -> int:
     m = runs.load_market()
     cands = candidates.current(m)
     signals = {c.track: c.signal_date for c in cands}
-    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    state = json.loads(STATE.read_text() or "{}") if STATE.exists() else {}
     if a.if_new_signal and all(state.get(t) == d for t, d in signals.items()):
         print(f"沒有新的訊號日（已審查：{state}），跳過。")
         return 0
@@ -131,6 +131,12 @@ def main() -> int:
         with open(summary, "a", encoding="utf-8") as f:
             f.write(md)
     if not a.dry_run:
+        # 同步到 R2 的副本：雲端每次都是新機器，下單步驟要讀得到審查結果（data/meta 不同步）
+        from twquant.paper.ledger import LEDGER_DIR
+        keep = LEDGER_DIR / "reviews" / today.isoformat()
+        keep.mkdir(parents=True, exist_ok=True)
+        for f in ("review.json", "review.md"):
+            (keep / f).write_bytes((out / f).read_bytes())
         STATE.parent.mkdir(parents=True, exist_ok=True)
         STATE.write_text(json.dumps(signals, ensure_ascii=False))
     covered = all(d.review is not None for ds in decisions.values() for d in ds if d.status == "accepted")

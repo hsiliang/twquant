@@ -21,10 +21,23 @@ def taiex() -> pd.DataFrame:
 
 
 def month_end_signals(tx: pd.DataFrame, start: str) -> list[str]:
-    """每月最後一個交易日；資料最新日所在月份尚未結束，不當訊號日。"""
+    """每月最後一個交易日。
+
+    資料最新日所在的月份：只有當 TWSE 開休市日曆確認「今天就是本月最後一個交易日」時才算訊號日
+    （Phase 5：讓價值軌在月底當天晚上就審查、隔天開盤成交，與回測一致）；
+    沒有該年度日曆時沿用保守規則 —— 等下個月出現資料才確認上個月已結束。
+    """
+    from datetime import date
+
+    from ..data import calendar
     d = pd.Series(tx.index)
     ends = d.groupby(d.str[:7]).max()
-    return [x for x in ends if start <= x < d.max()]
+    last = d.max()
+    closed = calendar.holidays()
+    has_cal = any(h[:4] == last[:4] for h in closed)
+    month_done = has_cal and last == calendar.last_trading_day_of_month(
+        date.fromisoformat(last), closed).isoformat()
+    return [x for x in ends if start <= x and (x < last or month_done)]
 
 
 def monthly_day_signals(tx: pd.DataFrame, start: str, day: int) -> list[str]:
