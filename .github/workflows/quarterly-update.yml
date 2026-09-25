@@ -38,6 +38,16 @@ jobs:
 
       - run: uv sync --frozen
 
+      # 先還原上次執行留下的資料湖快取，pull 只需下載有變動的檔（MD5 比對）
+      - name: 還原資料湖快取
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/raw
+            data/checkpoints
+          key: lake-${{ github.run_id }}
+          restore-keys: lake-
+
       - name: 取回資料湖
         id: pull
         run: uv run python scripts/sync_lake.py pull
@@ -54,3 +64,12 @@ jobs:
         run: |
           uv run python scripts/build_universe.py
           uv run python scripts/sync_lake.py push
+
+      - name: 儲存資料湖快取
+        if: always() && steps.pull.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            data/raw
+            data/checkpoints
+          key: lake-${{ github.run_id }}

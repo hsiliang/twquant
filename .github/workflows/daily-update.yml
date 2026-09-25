@@ -20,7 +20,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     env:
       FINMIND_TOKEN: ${{ secrets.FINMIND_TOKEN }}
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
@@ -49,6 +49,16 @@ jobs:
           done
           exit $fail
 
+      # 先還原上次執行留下的資料湖快取，pull 只需下載有變動的檔（MD5 比對）
+      - name: 還原資料湖快取
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/raw
+            data/checkpoints
+          key: lake-${{ github.run_id }}
+          restore-keys: lake-
+
       - name: 取回資料湖
         run: uv run python scripts/sync_lake.py pull
 
@@ -63,6 +73,14 @@ jobs:
       # 只有更新與品質檢查都通過才上傳：壞資料不能覆蓋遠端的好資料
       - name: 上傳資料湖
         run: uv run python scripts/sync_lake.py push
+
+      - name: 儲存資料湖快取
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            data/raw
+            data/checkpoints
+          key: lake-${{ github.run_id }}
 
       - name: 保留日誌
         if: always()

@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,6 +26,7 @@ log = logging.getLogger(__name__)
 SYNC_DIRS = ("raw", "checkpoints")          # meta/（回測報告、日誌）不同步
 PREFIX = "lake/"
 SINGLE_PART_LIMIT = 4 * 1024**3             # 小於此大小一律單段上傳，確保 ETag = MD5
+WORKERS = 16                                # 平行傳輸：逐檔循序下載 363 MB 在 GitHub 機器上要 33 分鐘
 
 
 @dataclass
@@ -46,9 +48,17 @@ def _client():
                               ("R2_SECRET_ACCESS_KEY", secret), ("R2_BUCKET", bucket)) if not v]
     if missing:
         raise RuntimeError(f"物件儲存設定不完整：缺 {', '.join(missing)}")
+    from botocore.config import Config
     s3 = boto3.client("s3", endpoint_url=endpoint, aws_access_key_id=key,
-                      aws_secret_access_key=secret, region_name="auto")
+                      aws_secret_access_key=secret, region_name="auto",
+                      config=Config(max_pool_connections=WORKERS * 2))
     return s3, bucket, TransferConfig(multipart_threshold=SINGLE_PART_LIMIT)
+
+
+def _download_config():
+    """下載可以分段平行（不影響 ETag）；上傳必須單段。"""
+    from boto3.s3.transfer import TransferConfig
+    return TransferConfig(multipart_threshold=8 * 1024**2, max_concurrency=8)
 
 
 def _md5(p: Path) -> str:
@@ -87,12 +97,18 @@ def plan_pull(local: dict[str, Path], remote: dict[str, str]) -> Plan:
     return Plan(sorted(todo), len(remote) - len(todo))
 
 
+def _parallel(fn, keys: list[str]) -> None:
+    """平行執行；任何一個失敗就拋出（其餘已完成的檔案保留，下次同步會略過）。"""
+    with ThreadPoolExecutor(max_workers=WORKERS) as ex:
+        for f in [ex.submit(fn, k) for k in keys]:
+            f.result()
+
+
 def push(root: Path = DATA_DIR, dry_run: bool = False) -> Plan:
     s3, bucket, cfg = _client()
     plan = plan_push(local_index(root), remote_index(s3, bucket))
     if not dry_run:
-        for k in plan.transfer:
-            s3.upload_file(str(root / k), bucket, PREFIX + k, Config=cfg)
+        _parallel(lambda k: s3.upload_file(str(root / k), bucket, PREFIX + k, Config=cfg), plan.transfer)
     log.info("push：上傳 %d、略過 %d", len(plan.transfer), plan.skipped)
     return plan
 
@@ -101,11 +117,14 @@ def pull(root: Path = DATA_DIR, dry_run: bool = False) -> Plan:
     s3, bucket, cfg = _client()
     plan = plan_pull(local_index(root), remote_index(s3, bucket))
     if not dry_run:
-        for k in plan.transfer:
+        dcfg = _download_config() if cfg is not None else None
+
+        def one(k: str) -> None:
             dst = root / k
             dst.parent.mkdir(parents=True, exist_ok=True)
             tmp = dst.with_suffix(dst.suffix + ".part")
-            s3.download_file(bucket, PREFIX + k, str(tmp), Config=cfg)
+            s3.download_file(bucket, PREFIX + k, str(tmp), Config=dcfg)
             tmp.replace(dst)          # 下載完成才替換，中斷不會留下半個 parquet
+        _parallel(one, plan.transfer)
     log.info("pull：下載 %d、略過 %d", len(plan.transfer), plan.skipped)
     return plan

@@ -48,7 +48,6 @@ uv run python scripts/sync_lake.py push
 私人 repo 已建立：<https://github.com/hsiliang/twquant>（2026-09-25）。
 
 ```bash
-
 # 把 .env 裡的五個值設成 GitHub secrets（不會印出內容）
 gh secret set -f .env
 ```
@@ -62,6 +61,12 @@ gh secret set -f .env
 gh workflow run daily-update.yml
 gh run watch
 ```
+
+## 資料湖在雲端怎麼搬
+
+每次執行：還原 GitHub Actions 快取（上次的資料湖）→ 從 R2 只下載變動檔 → 更新 → 上傳變動檔 → 存新快取。
+- 首次（無快取）平行下載 363 MB；逐檔循序下載曾實測要 33 分鐘，已改為 16 路平行。
+- 快取每次約 363 MB，repo 上限 10 GB，舊快取由 GitHub 自動淘汰。**R2 才是正本**，快取只是加速。
 
 ## 日常
 
