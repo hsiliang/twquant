@@ -60,10 +60,19 @@ def main() -> int:
     total, invested = nav.iloc[-1].sum(), (contrib.iloc[-1].sum() if contrib is not None else nav.iloc[0].sum())
     trades = pd.read_csv(led.root / "trades.csv", dtype={"stock_id": str}) if (led.root / "trades.csv").exists() \
         else pd.DataFrame(columns=["date", "sleeve", "stock_id", "side", "notional", "signal_date"])
-    today_tr = trades[trades["date"] == today]
     hp = a.root / "health.json"
     health = json.loads(hp.read_text()) if hp.exists() else []
     last_h = health[-1] if health else {}
+    # 上次成功執行（＝上次通知）時帳本所在日：之後的成交全部要報，漏跑的日子不會被跳過。
+    # 本機預覽（沒有 GITHUB_RUN_ID）時，健康紀錄的最後一筆就是上次雲端執行，只看今天以前的紀錄
+    run_id = os.getenv("GITHUB_RUN_ID")
+    prior = [r.get("ledger_day") or r["trading_day"] for r in health
+             if r.get("ok") and r.get("run_id") != run_id]
+    prior = [x for x in prior if run_id or x < today]
+    since = max(prior) if prior else None
+    already = since is not None and since >= today      # 同一天重跑（例如手動補跑後排程又跑）：不重發
+    new_tr = trades[(trades["date"] > since) & (trades["date"] <= today)] if since \
+        else trades[trades["date"] == today]
 
     events, body = [], []
     # ⓪ 這次執行中途失敗（健康檢查沒跑到）：帳本與健康紀錄都是上次的，不能當成今天的消息再發一次
@@ -77,21 +86,26 @@ def main() -> int:
         events.append("⚠ 系統異常")
         body += ["⚠ 系統今天沒有正常完成：", *[f"・{p}" for p in last_h.get("problems", [])],
                  "（系統會在下個交易日自動補抓；若連續兩天都這樣，請看 GitHub Actions 的紀錄）", ""]
-    # ② 今天的成交（含每月定期定額）
-    dep = today_tr[today_tr["side"] == "deposit"]
-    if not dep.empty:
-        events.append("每月轉入")
-        body += [f"💰 今天轉入 {money(dep['notional'].sum())}（模擬發薪後定期投入）"]
-    buys, sells = today_tr[today_tr["side"] == "buy"], today_tr[today_tr["side"].isin(["sell", "delist"])]
-    if not buys.empty or not sells.empty:
-        events.append("今日成交")
-        body.append("✅ 今天開盤已成交：")
-        for sl, g in pd.concat([buys, sells]).groupby("sleeve", sort=False):
-            b = [name(s) for s in g[g["side"] == "buy"]["stock_id"]]
-            x = [name(s) for s in g[g["side"] != "buy"]["stock_id"]]
-            acts = ([f"買 {'、'.join(b)}"] if b else []) + ([f"賣 {'、'.join(x)}"] if x else [])
-            body.append(f"・{SLEEVE_LABEL.get(sl, sl)}：{'；'.join(acts)}")
-        body.append("")
+    sys_events, sys_body = list(events), list(body)
+    # ② 上次通知之後的成交（含每月定期定額）：逐日列出
+    for day, g in new_tr.groupby("date", sort=True):
+        when_d = "今天" if day == today else f"{date.fromisoformat(day):%m/%d} "
+        dep = g[g["side"] == "deposit"]
+        if not dep.empty:
+            events.append("每月轉入")
+            body += [f"💰 {when_d}轉入 {money(dep['notional'].sum())}（模擬發薪後定期投入）"]
+        buys, sells = g[g["side"] == "buy"], g[g["side"].isin(["sell", "delist"])]
+        if not buys.empty or not sells.empty:
+            events.append("今日成交" if day == today else "補報成交")
+            body.append(f"✅ {when_d}開盤已成交：")
+            for sl, gg in pd.concat([buys, sells]).groupby("sleeve", sort=False):
+                b = [name(s) for s in gg[gg["side"] == "buy"]["stock_id"]]
+                x = [name(s) for s in gg[gg["side"] != "buy"]["stock_id"]]
+                acts = ([f"買 {'、'.join(b)}"] if b else []) + ([f"賣 {'、'.join(x)}"] if x else [])
+                body.append(f"・{SLEEVE_LABEL.get(sl, sl)}：{'；'.join(acts)}")
+            body.append("")
+    if since and set(new_tr["date"]) - {today}:
+        body.insert(len(sys_body), f"（{date.fromisoformat(since):%m/%d} 之後有幾天沒有發通知，一併補報）")
     # ③ 今晚新下的單（明天開盤執行）
     pend = {k: v for k, v in st.sleeves.items() if v.pending}
     when = "明天" if (nxt - d).days == 1 else "下個交易日"
@@ -143,6 +157,9 @@ def main() -> int:
 
     if run_failed:      # ①–④ 都是上次執行的內容，不重發
         events, body = ["⚠ 系統異常"], failed_body
+    elif already:       # ②–④ 這一天已經通知過
+        events, body = sys_events, sys_body
+    events = list(dict.fromkeys(events))
     if not events and not a.force:
         print(f"{today}：沒有需要通知的事件")
         return 0

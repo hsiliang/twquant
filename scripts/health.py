@@ -110,7 +110,8 @@ def main() -> int:
     if not a.check and event != "local":
         records = [r for r in records if not (r["trading_day"] == exp.isoformat() and r["event"] == event)]
         records.append({"trading_day": exp.isoformat(), "run_at": now.isoformat(timespec="seconds"),
-                        "event": event, "run_id": os.getenv("GITHUB_RUN_ID"), "ok": ok, "problems": problems})
+                        "event": event, "run_id": os.getenv("GITHUB_RUN_ID"), "ok": ok, "problems": problems,
+                        "ledger_day": ledger_last})    # 通知據此判斷「上次報到哪一天」
         HEALTH.parent.mkdir(parents=True, exist_ok=True)
         HEALTH.write_text(json.dumps(records[-400:], ensure_ascii=False, indent=1))
     n = streak(records, exp, closed)
