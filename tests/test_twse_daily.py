@@ -129,6 +129,35 @@ def main() -> int:
     check("產業取細類、市場取最新", got[0] == {"2330": {"market": "twse", "industry": "半導體業"},
                                               "7812": {"market": "twse", "industry": "通信網路業"}}, f"{got[0]}")
 
+    # 回看重抓失敗：已有的日子保留舊資料繼續跑；新的日子仍要失敗（2026-10-01 MI_QFIIS 事故回歸）
+    QFIIS = ["2330", "台積電", "TW0002330009", "25,930,380,458", "1", "18,000,000,000", "50.0", "70.0",
+             "100.0", "100.0", "", "115/01/02"]
+
+    class QfiisClient(FakeClient):
+        def rwd(self, path, **p):
+            if path == "fund/MI_QFIIS":
+                return {"stat": "OK", "data": [QFIIS]}
+            return super().rwd(path, **p)
+
+    class QfiisDown(FakeClient):
+        def rwd(self, path, **p):
+            if path == "fund/MI_QFIIS":
+                raise RuntimeError("TWSE 連續 4 次失敗：fund/MI_QFIIS")
+            return super().rwd(path, **p)
+
+    daily.update_daily(date(2026, 1, 5), start=date(2026, 1, 5), c=QfiisClient())
+    try:
+        daily.update_daily(date(2026, 1, 5), start=date(2026, 1, 1), c=QfiisDown())
+        sh = lake.read("shareholding")
+        check("回看重抓失敗保留舊資料", sorted(sh["date"]) == ["2026-01-05"], f"{sh.to_dict('records')}")
+    except RuntimeError as e:
+        check("回看重抓失敗不應中止更新", False, str(e))
+    try:
+        daily.update_daily(date(2026, 1, 6), start=date(2026, 1, 5), c=QfiisDown())
+        check("新的一天抓取失敗仍應中止", False, "")
+    except RuntimeError:
+        pass
+
     if fails:
         for f in fails:
             print(f"  FAIL  {f}")

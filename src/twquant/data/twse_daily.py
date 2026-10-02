@@ -44,6 +44,8 @@ class TwseClient:
                 return r.json()
             except (requests.RequestException, ValueError) as e:
                 back = 5 * 2 ** attempt
+                if isinstance(e, requests.JSONDecodeError):   # 非 JSON：記下 TWSE 實際回了什麼（維護頁？空白？）
+                    e = f"{e}；HTTP {r.status_code}，{len(r.content)} bytes：{r.text[:120]!r}"
                 log.warning("TWSE %s 失敗（%s），%ds 後重試", url, e, back)
                 time.sleep(back)
         raise RuntimeError(f"TWSE 連續 {self.retries} 次失敗：{url} {params}")

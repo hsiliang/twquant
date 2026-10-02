@@ -24,7 +24,7 @@ from twquant import notify
 from twquant.backtest import report
 from twquant.data import calendar, pit_universe
 from twquant.paper.ledger import LEDGER_DIR, Ledger
-from twquant.settings import account_config
+from twquant.settings import account_config, today_tw
 
 SLEEVE_LABEL = {"核心ETF": "台灣50 ETF（每月定期定額）", "價值軌": "穩健選股（便宜＋體質好＋波動小）",
                 "動能軌": "成長選股（營收持續成長）"}
@@ -66,6 +66,12 @@ def main() -> int:
     last_h = health[-1] if health else {}
 
     events, body = [], []
+    # ⓪ 這次執行中途失敗（健康檢查沒跑到）：帳本與健康紀錄都是上次的，不能當成今天的消息再發一次
+    #   （2026-10-01 事故：重發了 09/30 的換股通知，還標示「系統：正常」）
+    run_failed = os.getenv("JOB_STATUS") == "failure"
+    failed_body = [f"⚠ 今天的自動更新沒有完成，帳本仍停在 {d:%m/%d}（上面的市值是那天的）。",
+                   "・已排定的換股不會遺失：下次更新成功時，會照原訂日期的開盤價補上",
+                   "（系統會在下個交易日自動補抓；若連續兩天都這樣，請看 GitHub Actions 的紀錄）", ""]
     # ① 系統異常
     if last_h and not last_h.get("ok", True):
         events.append("⚠ 系統異常")
@@ -135,22 +141,25 @@ def main() -> int:
         mk = tr.iloc[-1] / tr.iloc[0] - 1 if len(tr) > 1 else float("nan")
         body += [f"📅 本週：帳戶 {chg:+.1%}，大盤 {mk:+.1%}" if mk == mk else f"📅 本週：帳戶 {chg:+.1%}"]
 
+    if run_failed:      # ①–④ 都是上次執行的內容，不重發
+        events, body = ["⚠ 系統異常"], failed_body
     if not events and not a.force:
         print(f"{today}：沒有需要通知的事件")
         return 0
 
     streak = sum(1 for r in health if r.get("ok") and r.get("event") == "schedule")
+    ok = last_h.get("ok", True) and not run_failed
     gain = total - invested
     lines = [f"帳戶市值 {money(total)}", f"累計投入 {money(invested)}，{'賺' if gain >= 0 else '虧'} {money(abs(gain))}"
              f"（{gain / invested:+.1%}）", ""]
     lines += body
     lines += [f"每月 {account_config()['monthly_contribution']:,} 元定期投入；配置：台灣50 ETF 70%、選股 30%",
-              f"系統：{'正常' if last_h.get('ok', True) else '異常'}（已自動執行 {streak} 個交易日）"]
+              f"系統：{'正常' if ok else '異常'}（已自動執行 {streak} 個交易日）"]
     if os.getenv("GITHUB_RUN_ID"):
         lines.append(f"詳細：{os.getenv('GITHUB_SERVER_URL')}/{os.getenv('GITHUB_REPOSITORY')}/actions/runs/"
                      f"{os.getenv('GITHUB_RUN_ID')}")
     lines += ["", FOOTER]
-    subject = f"台股小助手｜{d:%m/%d} {'、'.join(events) or '測試'}"
+    subject = f"台股小助手｜{today_tw() if run_failed else d:%m/%d} {'、'.join(events) or '測試'}"
     text = "\n".join(lines)
     print(subject + "\n\n" + text)
     if not a.preview:

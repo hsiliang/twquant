@@ -69,6 +69,8 @@ def update_daily(end: date, start: date | None = None, c: td.TwseClient | None =
         last = last_date("price")
         start = (last - timedelta(days=LOOKBACK_DAYS)) if last else end - timedelta(days=LOOKBACK_DAYS)
     buf: dict[str, list[pd.DataFrame]] = {k: [] for k in ("price", "taiex", "taiex_total_return", *td.DAILY)}
+    # 回看區間內資料湖已有的日子：重抓只為了拿到 TWSE 事後修正，失敗就保留舊資料（2026-10-01 MI_QFIIS 事故）
+    have = {name: last_date(name) for name in td.DAILY}
     days = 0
     d = start
     while d <= end:
@@ -80,7 +82,13 @@ def update_daily(end: date, start: date | None = None, c: td.TwseClient | None =
                 buf["taiex"].append(pi["taiex"])
                 buf["taiex_total_return"].append(pi["taiex_total_return"])
                 for name, fn in td.DAILY.items():
-                    df = fn(c, d)
+                    try:
+                        df = fn(c, d)
+                    except RuntimeError as e:
+                        if have[name] is None or d > have[name]:
+                            raise
+                        log.warning("%s %s 重抓失敗，保留資料湖既有資料（%s）", name, d, e)
+                        continue
                     if df.empty:
                         log.warning("%s %s 尚未公布（下次執行會補抓）", name, d)
                     buf[name].append(_common(df))

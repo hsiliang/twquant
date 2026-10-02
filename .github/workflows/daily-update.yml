@@ -121,6 +121,8 @@ jobs:
       - name: 通知（Email／LINE）
         if: always()
         continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}     # failure → 只發「今天沒完成」，不重發上次的換股內容
         run: uv run python scripts/notify_daily.py
 
       - name: 儲存資料湖快取
