@@ -14,25 +14,37 @@ import requests
 
 from .lake import write_flat
 
-DELISTED_URL = "https://www.twse.com.tw/rwd/zh/company/suspendListingCsvAndHtml"
+DELISTED_URL = "https://openapi.twse.com.tw/v1/company/suspendListingCsvAndHtml"
 
 # 清單最早一筆為民國 90 年 01 月（2001-01）；更早下市者無法以本清單判定
 COVERAGE_START = "2001-01-01"
 
-_ROW = re.compile(r"<td>(\d+)年(\d+)月(\d+)日</td>\s*<td>(.*?)</td>\s*<td>(\w+)</td>")
+_ROC_DATE = re.compile(r"(\d{2,3})/(\d{1,2})/(\d{1,2})")
 
 
 def fetch_delisted(timeout: int = 30) -> pd.DataFrame:
-    resp = requests.get(DELISTED_URL, params={"type": "html", "lang": "zh"}, timeout=timeout)
+    resp = requests.get(
+        DELISTED_URL, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"}, timeout=timeout
+    )
     resp.raise_for_status()
-    rows = _ROW.findall(resp.text)
-    if not rows:
-        raise RuntimeError("TWSE 終止上市清單解析失敗：頁面格式可能已變更")
-    return pd.DataFrame([
-        {"stock_id": sid, "stock_name": name.strip(),
-         "date": f"{int(y) + 1911:04d}-{int(m):02d}-{int(d):02d}"}
-        for y, m, d, name, sid in rows
-    ])
+    records = resp.json()
+    if not isinstance(records, list) or not records:
+        raise RuntimeError("TWSE 終止上市清單解析失敗：OpenAPI 回傳格式可能已變更")
+
+    rows = []
+    for record in records:
+        if not isinstance(record, dict):
+            raise RuntimeError("TWSE 終止上市清單解析失敗：OpenAPI 回傳格式可能已變更")
+        match = _ROC_DATE.fullmatch(str(record.get("DelistingDate", "")).strip())
+        if match is None or not record.get("Company") or not record.get("Code"):
+            raise RuntimeError("TWSE 終止上市清單解析失敗：OpenAPI 回傳格式可能已變更")
+        year, month, day = (int(value) for value in match.groups())
+        rows.append({
+            "stock_id": str(record["Code"]).strip(),
+            "stock_name": str(record["Company"]).strip(),
+            "date": f"{year + 1911:04d}-{month:02d}-{day:02d}",
+        })
+    return pd.DataFrame(rows)
 
 
 def ingest_delisted() -> int:
