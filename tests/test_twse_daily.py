@@ -9,12 +9,13 @@ import sys
 import tempfile
 from datetime import date
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from twquant.data import daily, lake, pit_universe
+from twquant.data import daily, lake, pit_universe, twse
 from twquant.data import twse_daily as td
 
 ROW = lambda sid, vol, o, c, sign, chg: [  # noqa: E731
@@ -69,6 +70,23 @@ def main() -> int:
     def check(label, cond, detail=""):
         if not cond:
             fails.append(f"{label} {detail}")
+
+    response = Mock()
+    response.json.return_value = [
+        {"DelistingDate": "115/09/01", "Company": "測試公司", "Code": "1234"},
+        {"DelistingDate": "090/01/02", "Company": "舊測試公司", "Code": "5678"},
+    ]
+    with patch("twquant.data.twse.requests.get", return_value=response) as get:
+        delisted = twse.fetch_delisted(timeout=17)
+    get.assert_called_once_with(
+        twse.DELISTED_URL,
+        headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
+        timeout=17,
+    )
+    check("TWSE 下市 OpenAPI 與民國日期", delisted.to_dict("records") == [
+        {"stock_id": "1234", "stock_name": "測試公司", "date": "2026-09-01"},
+        {"stock_id": "5678", "stock_name": "舊測試公司", "date": "2001-01-02"},
+    ], f"{delisted.to_dict('records')}")
 
     check("民國日期", td.roc_date("115/04/10") == "2026-04-10" and td.roc_date("115年09月01日") == "2026-09-01"
           and td.roc_date("1150917") == "2026-09-17", "")
